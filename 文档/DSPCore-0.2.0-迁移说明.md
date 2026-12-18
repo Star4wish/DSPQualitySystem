@@ -2,6 +2,8 @@
 
 日期：2026-12-18　｜　版本：`0.21.0`　｜　插件 GUID：`dsp.qualitysystem`
 
+> **统一实机验证补记（2026-12-18/19）**：本文件下方“未实机”描述是子任务冻结时的状态。随后总迁移在隔离干净环境补做了真实启动/新档/存读档验收：仅加载 DSPCore 0.2.0、本模组 0.21.0（哈希 `D661D7A9EB4EFD8E60D642D52633CCDF6896A79A22207CF83ECCA67274737BD5`）与只读探针时，16 项 Options、各标签/提示键、Lifecycle Tick 启动轮询、72 个 Harmony 方法、66 条本地化与真实 ExportSidecar 53 B 均通过且日志无 Warning/Error；在加载四个迁移模组 + DSPCore 原生 MechanicalDawn 驱动的真实新档中，向真实星球103/实体1写入品质点7，`ExportSidecar` 写出158 B（planets=1/buildings=1），停游重启后 DSPCore 日志确认侧车块 used（planets=1 entries=1 buildings=1 bytes=158），`QualityData.GetBuildingInc(103,1)` 恢复为7，整个重启日志无 Error/Fatal、本模组归属 Warning 为空。长期玩法/UI/旧档迁移仍未验收，详见工作区 `_analysis/four-mods-dspcore-migration` 的最终报告与证据。
+
 ## 1. 结论与范围
 
 本仓库已从「原始 BepInEx 手工接线」迁移为以 **DSPCore 0.2.0** 为底层框架的 DSPCore 原生模组：
