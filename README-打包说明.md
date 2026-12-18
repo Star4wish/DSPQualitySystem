@@ -1,4 +1,6 @@
-# DSP Quality System v0.20.1 —— 源码 + 开发文档打包
+# DSP Quality System v0.21.0（DSPCore 0.2.0 迁移）—— 源码 + 开发文档打包
+
+> **v0.21.0 迁移提示（优先于下文历史统计）**：当前工程已迁移到 DSPCore 0.2.0（`refs\DSPCore.dll` + `DspCore.Bind(this)` + `OptionsSection` + `Mod.Save` 侧车 + `Lifecycle` + `Mod.Patch`），移除 `QualityBlobCodec.cs` / `P1_SaveHooks.cs` 与 `BepInEx.Core` NuGet 引用，版本 0.21.0。下文目录统计、版本号、DLL 大小/哈希、`CommonAPI` 依赖及 `.dsv` 尾块存档描述均为 v0.20.1 历史交付记录，以 [文档/DSPCore-0.2.0-迁移说明.md](文档/DSPCore-0.2.0-迁移说明.md) 和当前 README/csproj 为准。构建命令不变：`dotnet build DSPQualitySystem.csproj -c Release -p:GameDir="<游戏目录>"`；离线测试 `powershell -File tests\run-tests.ps1`（89 checks）。
 
 本包用于在另一台机器上继续开发：包含**完整源码**（含离线测试工程、打包脚本、离线 NuGet 缓存、Unity 引用 DLL）与**开发文档**。
 

@@ -1,5 +1,7 @@
 # 戴森球品质系统 Mod —— 设计文档
 
+> **v0.21.0 迁移提示**：本文正文描述的是 v0.20.1 及之前的 BepInEx 手工接线与 `.dsv` 尾块存档。v0.21.0 起入口绑定、配置（DSPCore `OptionsSection`/`OptionEntry`）、本地化（`ModContext.Text`）、生命周期（`Lifecycle`）、补丁装配（`Mod.Patch`）、诊断与存档（`Mod.Save` → `.dspcore` 侧车）已迁移到 DSPCore 0.2.0；业务数学、补丁方法与限制说明仍适用。完整现状与风险见 [DSPCore-0.2.0-迁移说明.md](DSPCore-0.2.0-迁移说明.md)。
+
 | 项目 | 内容 |
 |---|---|
 | 适用版本 | **v0.20.1** |

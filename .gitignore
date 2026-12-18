@@ -32,7 +32,7 @@ Player.log
 *.dsv
 saves/
 # NOTE: do NOT ignore `save/` - on Windows the rule is case-insensitive and would also
-# swallow the source folder `Save/` (QualityBlobCodec.cs), which is required to build.
+# swallow the source folder `Save/` (QualitySave.cs / QualitySidecarCodec.cs), which is required to build.
 !Save/
 !Save/*.cs
 

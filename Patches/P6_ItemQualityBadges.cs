@@ -97,7 +97,9 @@ namespace DSPQualitySystem.Patches
                 _reason = null;
                 if (QualityConfig.ItemQualityBadges != null)
                 {
-                    QualityConfig.ItemQualityBadges.SettingChanged += OnSettingChanged;
+                    // v0.21.0: DSPCore OptionEntry<T>.Changed (Action<T>) replaces BepInEx's
+                    // ConfigEntry.SettingChanged (EventHandler).
+                    QualityConfig.ItemQualityBadges.Changed += OnSettingChanged;
                 }
                 Info("patch registered: UIStorageGrid.OnStorageSizeChanged + "
                     + "OnStorageContentChanged + UIHandTip._OnUpdate postfixes "
@@ -206,7 +208,7 @@ namespace DSPQualitySystem.Patches
             }
         }
 
-        private static void OnSettingChanged(object sender, EventArgs e)
+        private static void OnSettingChanged(bool value)
         {
             try
             {
@@ -226,6 +228,23 @@ namespace DSPQualitySystem.Patches
             catch (Exception ex)
             {
                 QualityEnv.WarnOnce("badges.setting", ex);
+            }
+        }
+
+        /// <summary>v0.21.0: DSPCore Lifecycle.OnDestroyed cleanup (unsubscribe from the option).</summary>
+        internal static void Shutdown()
+        {
+            try
+            {
+                if (QualityConfig.ItemQualityBadges != null)
+                {
+                    QualityConfig.ItemQualityBadges.Changed -= OnSettingChanged;
+                }
+                _armed = false;
+            }
+            catch (Exception)
+            {
+                // teardown is best-effort
             }
         }
 

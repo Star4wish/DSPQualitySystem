@@ -3,91 +3,41 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
-using BepInEx;
+using DSPCore;
 
 namespace DSPQualitySystem.Save
 {
     /// <summary>
-    /// Quality persistence.
-    /// Since v0.11.11 the data travels INSIDE the player's own .dsv: a trailer
-    /// [int32 length][UTF-8 JSON][8 B magic] is appended at the end of GameData.Export and read back
-    /// at the end of GameData.Import (see <see cref="QualityBlobCodec"/>). The vanilla loader stops
-    /// reading where the vanilla data ends, so the trailer is invisible to it - deleting the mod
-    /// leaves a perfectly loadable save, and copying/backing up/rotating a save carries the quality
-    /// data with it. No sidecar files are written anymore.
-    /// The old <c>BepInEx\config\DSPQualitySystem\saves\&lt;slot&gt;.json</c> files are still read once
-    /// (so existing saves keep their points) and deleted as soon as the .dsv itself carries a
-    /// trailer. Data is always loaded/saved even when quality.enabled is false so that toggling the
-    /// mod does not destroy quality points; gameplay patches stay behind the Enabled check.
-    /// Only non-zero entries are written (spec 4.2).
+    /// Quality persistence, DSPCore 0.2.0 sidecar edition (v0.21.0).
+    ///
+    /// The quality JSON document keeps the v0.20.x schema (version 1: per-planet buildings /
+    /// pools / inputs / storages / splittersV2 / sorters / recyclers), but it is no longer
+    /// appended to the player's .dsv. Plugin.Awake registers this adapter through
+    /// ModContext.Save(...): DSPCore's SaveRuntime invokes ExportSidecar/ImportSidecar to store
+    /// the document in this mod's block of &lt;save&gt;.dspcore (and rotates/deletes that file with
+    /// autosaves and save deletion). IntoOtherSave clears all in-memory/runtime quality state for
+    /// a new game, a save without DSPQualitySystem data, or a rejected block.
+    ///
+    /// Old .dsv trailers and BepInEx\config\DSPQualitySystem sidecars from v0.20.1 and earlier are
+    /// intentionally NOT read or migrated (old save compatibility is out of scope).
     /// </summary>
     public static class QualitySave
     {
         public const int SchemaVersion = SaveGuard.SchemaVersion;
 
-        private const string ModDirectory = "DSPQualitySystem";
-        private const string LegacyExtension = ".json";
-        private const string AutoSavePrefix = "_autosave";
-        private const string AutoSaveTmpName = "_autosave_tmp";
-
         /// <summary>v0.16.1: one-time notice when a pre-v0.16.1 splitter flag node is ignored.</summary>
         private static bool _legacySplitterNodeLogged;
 
         /// <summary>
-        /// Where v0.11.10 and older kept the sidecar JSON. Read-only since v0.11.11: it is the source
-        /// of the one-time migration and the target of the cleanup, never a write target again.
+        /// DSPCore save export callback (BinaryWriter over DSPCore's per-mod sidecar buffer).
+        /// Builds the unchanged quality document from live memory and frames it through
+        /// QualitySidecarCodec. Never throws into DSPCore's save loop.
         /// </summary>
-        public static string LegacySaveDirectory
+        public static void ExportSidecar(BinaryWriter writer)
         {
-            get { return Path.Combine(Paths.ConfigPath, ModDirectory, "saves"); }
-        }
-
-        /// <summary>
-        /// True when the save that is being loaded carried a valid embedded trailer. The load hook
-        /// uses it to decide between "the .dsv is authoritative, drop the sidecar" and "old save, use
-        /// the sidecar once".
-        /// </summary>
-        public static bool EmbeddedLoaded { get; private set; }
-
-        /// <summary>
-        /// True when the last export really appended a trailer. The save hook only cleans up the
-        /// legacy file in that case, otherwise the .dsv would not have become self-contained.
-        /// </summary>
-        public static bool LastEmbeddedWriteOk { get; private set; }
-
-        /// <summary>
-        /// Clear the per save/load-cycle flags. Called at the start of both embedded entry points so a
-        /// failed export/import can never leak "we already have data" into the next cycle.
-        /// </summary>
-        public static void ResetCycleFlags()
-        {
-            EmbeddedLoaded = false;
-            LastEmbeddedWriteOk = false;
-        }
-
-        /// <summary>Legacy sidecar path for a save slot (migration source / cleanup target only).</summary>
-        public static string GetLegacyPath(string saveName)
-        {
-            string safe = SanitizeFileName(saveName);
-            if (safe.Length == 0)
+            if (writer == null)
             {
-                safe = "unknown_save";
-            }
-            return Path.Combine(LegacySaveDirectory, safe + LegacyExtension);
-        }
-
-        /// <summary>
-        /// Append the current in-memory quality data to the save stream. Called from the
-        /// GameData.Export postfix, i.e. before the vanilla code back-fills the file size, which is
-        /// what keeps the save self-consistent for the vanilla loader.
-        /// Returns the number of planets written (0 when nothing could be written).
-        /// </summary>
-        public static int SaveEmbedded(GameData data, BinaryWriter writer)
-        {
-            ResetCycleFlags();
-            if (data == null || writer == null)
-            {
-                return 0;
+                return;
             }
 
             try
@@ -98,77 +48,67 @@ namespace DSPQualitySystem.Save
                 int storageCount;
                 int splitterCount;
                 int sorterCount;
-                string json = BuildDocument(data, out planetCount, out buildingCount, out poolCount,
+                string json = BuildDocument(CurrentData(), out planetCount, out buildingCount, out poolCount,
                     out storageCount, out splitterCount, out sorterCount);
-                byte[] payload = Encoding.UTF8.GetBytes(json);
+                QualitySidecarCodec.Write(writer, json);
 
-                // Always write, even when nothing is recorded: the empty trailer is the "this save
-                // has been saved by the mod" marker that stops us from re-reading a stale sidecar
-                // later. It costs 12 bytes + a ~40 byte header.
-                QualityBlobCodec.Append(writer, payload);
-                LastEmbeddedWriteOk = true;
-
-                if (Plugin.Log != null)
+                var log = Plugin.Log;
+                if (log != null)
                 {
-                    Plugin.Log.LogInfo("[QSystem][save] embedded quality trailer written ('" + SafeGameName(data)
-                        + "'): planets=" + planetCount + " buildings=" + buildingCount + " pools=" + poolCount
-                        + " storages=" + storageCount + " splitters=" + splitterCount + " sorters=" + sorterCount
-                        + " bytes=" + payload.Length);
+                    log.LogInfo("[QSystem][save] DSPCore sidecar quality block written ('"
+                        + SafeGameName(CurrentData()) + "'): planets=" + planetCount
+                        + " buildings=" + buildingCount + " pools=" + poolCount
+                        + " storages=" + storageCount + " splitters=" + splitterCount
+                        + " sorters=" + sorterCount + " bytes=" + Encoding.UTF8.GetByteCount(json));
                 }
-                return planetCount;
             }
             catch (Exception e)
             {
-                // Never let the mod break a vanilla save: worst case the save simply has no trailer.
+                // Never let the mod break a save: DSPCore keeps the other mods' blocks and the .dsv.
                 QualityEnv.WarnOnce("save.write", e);
-                return 0;
             }
         }
 
         /// <summary>
-        /// Replace the in-memory quality data with the trailer found in the save stream. Called from
-        /// the GameData.Import postfix, i.e. after the vanilla data has been restored.
-        /// Returns the number of applied entries, 0 when a trailer existed but was unusable, and -1
-        /// when the save has no trailer at all (an old save: the caller may then migrate the sidecar).
+        /// DSPCore save import callback (BinaryReader over this mod's sidecar block). Mirrors the
+        /// former GameData.Import postfix: reset runtime bookkeeping, clear memory, then restore the
+        /// unchanged JSON document if its frame and save-identity guard are valid.
         /// </summary>
-        public static int ReadEmbedded(GameData data, BinaryReader reader)
+        public static void ImportSidecar(BinaryReader reader)
         {
-            ResetCycleFlags();
+            ResetRuntimeState();
             QualityData.ClearAll();
-            if (data == null || reader == null)
+            if (reader == null)
             {
-                return -1;
+                return;
             }
 
             try
             {
-                byte[] payload;
+                string json;
                 string reason;
-                if (!QualityBlobCodec.TryRead(reader, out payload, out reason))
+                if (!QualitySidecarCodec.TryRead(reader, out json, out reason))
                 {
-                    if (Plugin.Log != null)
-                    {
-                        Plugin.Log.LogInfo("[QSystem][save] no embedded quality trailer ('" + SafeGameName(data)
-                            + "'): " + reason + ", vanilla save");
-                    }
-                    return -1;
+                    WarnSidecarIgnored(CurrentData(), reason);
+                    return;
                 }
 
-                var root = JsonLite.Parse(Encoding.UTF8.GetString(payload)) as Dictionary<string, object>;
+                var root = JsonLite.Parse(json) as Dictionary<string, object>;
                 if (root == null)
                 {
-                    WarnEmbeddedIgnored(data, "root is not an object");
-                    return 0;
+                    WarnSidecarIgnored(CurrentData(), "root is not an object");
+                    return;
                 }
 
-                // The trailer is inside the same file as the game name and seed, so this check is not
-                // about cross-save contamination (a copied .dsv carries both halves) but about a
-                // damaged/hand-edited save: applying points to the wrong galaxy would corrupt it.
+                GameData data = CurrentData();
+                // The block is keyed by mod GUID, but a copied/renamed sidecar can still point at
+                // another world. A gameName/seed mismatch discards the whole document rather than
+                // applying points to the wrong galaxy.
                 string guardError = SaveGuard.ValidateDocument(root, SafeGameName(data), SeedOf(data));
                 if (guardError != null)
                 {
-                    WarnEmbeddedIgnored(data, guardError);
-                    return 0;
+                    WarnSidecarIgnored(data, guardError);
+                    return;
                 }
 
                 int planetCount;
@@ -181,211 +121,81 @@ namespace DSPQualitySystem.Save
                     out storageCount, out splitterCount, out sorterCount);
                 if (applied < 0)
                 {
-                    WarnEmbeddedIgnored(data, "missing planets object");
-                    return 0;
+                    WarnSidecarIgnored(data, "missing planets object");
+                    return;
                 }
 
-                EmbeddedLoaded = true;
-                if (Plugin.Log != null)
+                var log = Plugin.Log;
+                if (log != null)
                 {
-                    Plugin.Log.LogInfo("[QSystem][save] embedded quality trailer used ('" + SafeGameName(data)
-                        + "'): planets=" + planetCount + " entries=" + applied
+                    log.LogInfo("[QSystem][save] DSPCore sidecar quality block used ('"
+                        + SafeGameName(data) + "'): planets=" + planetCount + " entries=" + applied
                         + " buildings=" + buildingCount + " pools=" + poolCount
-                        + " storages=" + storageCount + " splitters=" + splitterCount + " sorters=" + sorterCount
-                        + " bytes=" + payload.Length);
+                        + " storages=" + storageCount + " splitters=" + splitterCount
+                        + " sorters=" + sorterCount + " bytes=" + Encoding.UTF8.GetByteCount(json));
                 }
-                return applied;
             }
             catch (Exception e)
             {
                 QualityEnv.WarnOnce("save.read", e);
-                return 0;
             }
         }
 
         /// <summary>
-        /// Read the pre-v0.11.11 sidecar JSON for this slot (one-time migration for saves that were
-        /// written by an older build). Logs the candidates it tried, because autosaves were rotated
-        /// on disk while their JSON kept the original slot name.
+        /// DSPCore calls this on a new game or when a loaded save has no exportable block for this
+        /// mod (fresh/foreign/legacy save, or a failed block read). Drops all in-memory quality
+        /// data and per-world patch bookkeeping, matching the old new-game/import cleanup.
         /// </summary>
-        public static int LoadLegacy(string saveName)
-        {
-            QualityData.ClearAll();
-
-            string primary = GetLegacyPath(saveName);
-            var candidates = new List<string>();
-            candidates.Add(primary);
-            if (IsAutoSaveName(saveName))
-            {
-                // The game rotates _autosave_tmp.dsv into _autosave_0..3, but the old scheme had
-                // already written the JSON under the name that existed at save time, so an autosave
-                // slot may only have a _autosave_tmp.json to its name.
-                string fallback = GetLegacyPath(AutoSaveTmpName);
-                if (!string.Equals(fallback, primary, StringComparison.OrdinalIgnoreCase))
-                {
-                    candidates.Add(fallback);
-                }
-            }
-
-            string path = null;
-            for (int i = 0; i < candidates.Count; i++)
-            {
-                if (File.Exists(candidates[i]))
-                {
-                    path = candidates[i];
-                    break;
-                }
-            }
-
-            if (path == null)
-            {
-                if (Plugin.Log != null)
-                {
-                    Plugin.Log.LogInfo("[QSystem][save] no quality data for '" + saveName + "' ("
-                        + string.Join(", ", candidates.ToArray()) + "), starting fresh");
-                }
-                return 0;
-            }
-
-            try
-            {
-                string text = File.ReadAllText(path, Encoding.UTF8);
-                var root = JsonLite.Parse(text) as Dictionary<string, object>;
-                if (root == null)
-                {
-                    Warn(saveName, "root is not an object", path);
-                    return 0;
-                }
-
-                // Guard against cross-save contamination: the file is keyed by slot name, but a
-                // renamed/copied .dsv (or a new game reusing a slot) can still point at another
-                // save's quality data. Applying foreign points would silently corrupt the save,
-                // so a mismatch discards the file instead (points are harmless to lose).
-                // The expected name follows the file we actually opened: a _autosave_N slot served by
-                // _autosave_tmp.json holds the internal name, not the rotated slot name.
-                string expectedName = string.Equals(path, primary, StringComparison.OrdinalIgnoreCase)
-                    ? GetExpectedGameName(saveName)
-                    : GetExpectedGameName(AutoSaveTmpName);
-                string guardError = SaveGuard.ValidateDocument(root, expectedName, CurrentSeed());
-                if (guardError != null)
-                {
-                    if (Plugin.Log != null)
-                    {
-                        Plugin.Log.LogWarning("[QSystem][save] " + guardError + " (slot='" + saveName + "', "
-                            + path + ") -> ignored, starting fresh");
-                    }
-                    return 0;
-                }
-
-                int planetCount;
-                int buildingCount;
-                int poolCount;
-                int storageCount;
-                int splitterCount;
-                int sorterCount;
-                int applied = ApplyDocument(root, CurrentData(), out planetCount, out buildingCount,
-                    out poolCount, out storageCount, out splitterCount, out sorterCount);
-                if (applied < 0)
-                {
-                    Warn(saveName, "missing planets object", path);
-                    return 0;
-                }
-
-                if (Plugin.Log != null)
-                {
-                    Plugin.Log.LogInfo("[QSystem][save] loaded legacy sidecar '" + path + "': entries=" + applied);
-                    Plugin.Log.LogInfo("[QSystem][save] legacy sidecar used for '" + saveName + "' (" + path
-                        + "): migrated in memory, this .dsv gets its own trailer on the next save");
-                }
-                return applied;
-            }
-            catch (Exception e)
-            {
-                Warn(saveName, e.Message, path);
-                return 0;
-            }
-        }
-
-        /// <summary>
-        /// Best-effort removal of the legacy sidecar of a slot, now that the .dsv carries the data.
-        /// Missing files are silent; a failure only warns, because a leftover JSON is cosmetic.
-        /// </summary>
-        public static void DeleteLegacy(string saveName)
+        public static void IntoOtherSave()
         {
             try
             {
-                DeleteLegacyFile(GetLegacyPath(saveName));
-                if (IsAutoSaveName(saveName))
+                QualityData.ClearAll();
+                ResetRuntimeState();
+                var log = Plugin.Log;
+                if (log != null)
                 {
-                    // Autosave rotation renames the .dsv, so the leftover sidecar can sit under the
-                    // temporary name as well; both are stale once a trailer exists.
-                    string fallback = GetLegacyPath(AutoSaveTmpName);
-                    if (!string.Equals(fallback, GetLegacyPath(saveName), StringComparison.OrdinalIgnoreCase))
-                    {
-                        DeleteLegacyFile(fallback);
-                    }
-                }
-
-                // Once the last sidecar is gone the whole "saves" folder is dead weight. Removing it
-                // is worthwhile on its own: users read "no side files anymore" literally and an empty
-                // BepInEx\config\DSPQualitySystem\saves directory still looks like one.
-                RemoveLegacyDirectoryIfEmpty();
-            }
-            catch (Exception e)
-            {
-                QualityEnv.WarnOnce("save.cleanup", e);
-            }
-        }
-
-        /// <summary>
-        /// Best-effort removal of the legacy sidecar directory once nothing is left in it. Failures
-        /// and a non-empty folder are both fine (other save slots may still need their JSON), so this
-        /// never throws and never logs a warning.
-        /// </summary>
-        private static void RemoveLegacyDirectoryIfEmpty()
-        {
-            try
-            {
-                string dir = LegacySaveDirectory;
-                if (!Directory.Exists(dir))
-                {
-                    return;
-                }
-                if (Directory.GetFileSystemEntries(dir).Length != 0)
-                {
-                    return;
-                }
-                Directory.Delete(dir);
-            }
-            catch (Exception)
-            {
-                // A leftover empty folder cannot lose any data; keep the save path quiet.
-            }
-        }
-
-        private static void DeleteLegacyFile(string path)
-        {
-            try
-            {
-                if (!File.Exists(path))
-                {
-                    return;
-                }
-                File.Delete(path);
-                if (Plugin.Log != null)
-                {
-                    Plugin.Log.LogInfo("[QSystem][save] removed legacy sidecar " + path);
+                    log.LogInfo("[QSystem][save] new world or no quality sidecar: quality data cleared");
                 }
             }
             catch (Exception e)
             {
-                QualityEnv.WarnOnce("save.cleanup", e);
+                QualityEnv.WarnOnce("save.newgame", e);
             }
         }
 
+        private static void ResetRuntimeState()
+        {
+            // Container shave/sort state, filter tables, per-world session caches. All of these
+            // ResetState methods are counter/flag resets designed to run on new game / load.
+            StorageGrids.ResetRuntime();
+            Patches.P4_StorageGrids.ResetState();
+            Patches.StationComponent_UpdateVeinCollection_OutputInc.ResetState();
+            Patches.StationComponent_UpdateCollection_OutputInc.ResetState();
+            Patches.P5_SplitterFilter.ResetState();
+            Patches.P5_SorterFilter.ResetState();
+            Patches.P5_SorterFilterUi.ResetState();
+            Patches.P5_PowerRange.ResetState();
+            Patches.P6_FilterCopy.ResetState();
+            Patches.P6_ItemQualityBadges.ResetState();
+            Patches.P1_DeferredPay.ResetState();
+            Patches.P1_ConstructionGuard.ResetState();
+            Patches.InstantBuildCapture.ResetState();
+            Patches.P8_OrbitalRingCompat.ResetState();
+        }
+
+        private static void WarnSidecarIgnored(GameData data, string message)
+        {
+            var log = Plugin.Log;
+            if (log != null)
+            {
+                log.LogWarning("[QSystem][save] DSPCore sidecar quality block ('"
+                    + SafeGameName(data) + "') -> ignored: " + message);
+            }
+        }
         /// <summary>
-        /// Serialize the in-memory data with the same schema the sidecar used, so a .dsv written by
-        /// this build can also be migrated by an older build if the user ever rolls back.
+        /// Serialize the in-memory data into the unchanged v1 quality JSON document. DSPCore stores
+        /// these UTF-8 bytes in this mod's block of the &lt;save&gt;.dspcore sidecar.
         /// </summary>
         private static string BuildDocument(GameData data, out int planetCount, out int buildingCount,
             out int poolCount, out int storageCount, out int splitterCount, out int sorterCount)
@@ -468,7 +278,7 @@ namespace DSPQualitySystem.Save
                 // that an assembler read its ingredients at ("inputLevel") is what the next cycle
                 // derives its product quality from. It used to live in memory only, so the first
                 // batch produced after a load inherited 0 points instead of the real ingredient
-                // level. It is a per-entity integer, so it rides in the MOD trailer as "inputs".
+                // level. It is a per-entity integer, so it rides in the quality document as "inputs".
                 sb.Append("],\"inputs\":[");
                 first = true;
                 if (quality.inputLevel != null)
@@ -492,7 +302,7 @@ namespace DSPQualitySystem.Save
                 // v0.13.0 (task-17 / C-1): containers whose extra grids could not be emptied back
                 // into the vanilla grids for this save. "b" is the vanilla grid count, "cells" the
                 // items that live in the extra grids (grid index + full vanilla grid fields). A
-                // vanilla client never sees this node: it is inside the MOD trailer only.
+                // vanilla client never sees this node: it is inside the DSPCore sidecar document only.
                 sb.Append("],\"storages\":[");
                 first = true;
                 List<StorageGrids.OverflowRecord> stored = StorageGrids.OverflowForPlanet(pair.Key);
@@ -533,7 +343,7 @@ namespace DSPQualitySystem.Save
                 }
 
                 // v0.16.1 (C-2 / C-3): per-port splitter quality rules and per-sorter quality
-                // thresholds. These live in the MOD trailer only; the vanilla splitter/sorter
+                // thresholds. These live in the DSPCore sidecar document only; the vanilla splitter/sorter
                 // rotation is never modified, so a vanilla client simply ignores this node.
                 QualityData.PlanetFilterTable filters = QualityData.FiltersForSave(pair.Key);
                 sb.Append("],\"splittersV2\":[");
@@ -906,19 +716,6 @@ namespace DSPQualitySystem.Save
             }
         }
 
-        private static string GetExpectedGameName(string saveName)
-        {
-            // Manual saves pass the save slot name itself; fall back to the in-game name when the
-            // hook got an empty name (e.g. some autosave paths).
-            return string.IsNullOrEmpty(saveName) ? CurrentGameName() : saveName;
-        }
-
-        private static bool IsAutoSaveName(string saveName)
-        {
-            return !string.IsNullOrEmpty(saveName)
-                && saveName.StartsWith(AutoSavePrefix, StringComparison.OrdinalIgnoreCase);
-        }
-
         private static GameData CurrentData()
         {
             try
@@ -951,23 +748,6 @@ namespace DSPQualitySystem.Save
             }
         }
 
-        private static int CurrentSeed()
-        {
-            return SeedOf(CurrentData());
-        }
-
-        private static string CurrentGameName()
-        {
-            try
-            {
-                return GameMain.data != null ? GameMain.data.gameName : "";
-            }
-            catch (Exception)
-            {
-                return "";
-            }
-        }
-
         private static string SafeGameName(GameData data)
         {
             try
@@ -979,47 +759,6 @@ namespace DSPQualitySystem.Save
                 return "";
             }
         }
-
-        private static string SanitizeFileName(string name)
-        {
-            if (string.IsNullOrEmpty(name))
-            {
-                return "";
-            }
-
-            var sb = new StringBuilder(name.Length);
-            char[] invalid = Path.GetInvalidFileNameChars();
-            for (int i = 0; i < name.Length; i++)
-            {
-                char c = name[i];
-                bool bad = c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"'
-                    || c == '<' || c == '>' || c == '|';
-                for (int j = 0; !bad && j < invalid.Length; j++)
-                {
-                    bad = c == invalid[j];
-                }
-                sb.Append(bad ? '_' : c);
-            }
-            return sb.ToString().Trim();
-        }
-
-        private static void WarnEmbeddedIgnored(GameData data, string message)
-        {
-            if (Plugin.Log != null)
-            {
-                Plugin.Log.LogWarning("[QSystem][save] embedded quality trailer ('" + SafeGameName(data)
-                    + "') -> ignored: " + message);
-            }
-        }
-
-        private static void Warn(string saveName, string message, string path)
-        {
-            if (Plugin.Log != null)
-            {
-                Plugin.Log.LogWarning("[QSystem][save] '" + saveName + "' (" + path + "): " + message);
-            }
-        }
-
         private static Dictionary<string, object> GetDict(Dictionary<string, object> source, string key)
         {
             object value;

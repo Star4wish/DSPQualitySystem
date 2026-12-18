@@ -1,5 +1,7 @@
 # DSP 品质系统 · 玩家说明书
 
+> **v0.21.0 迁移提示（优先于下文 v0.19.2 历史说明）**：本版已迁移到 DSPCore 0.2.0，安装必须同时安装 `DSPModding-DSPCore 0.2.0`（不再需要 CommonAPI）；16 项开关可在原版「设置 → 模组设置 → DSP Quality System」或原 `.cfg` 中修改；品质数据保存在 DSPCore `<存档名>.dspcore` 侧车，复制存档需 `.dsv` + `.dspcore` 成对携带；旧版 `.dsv` 尾块不迁移。详见根目录 README 与 [DSPCore-0.2.0-迁移说明.md](DSPCore-0.2.0-迁移说明.md)。
+
 > 适用于 **Dyson Sphere Program 0.10.35 + BepInEx 5** ｜ 当前版本 **v0.19.2**
 > 插件名：**DSP Quality System** ｜ Mod ID：`dsp.qualitysystem` ｜ 单 DLL：`DSPQualitySystem.dll`（298,496 字节）
 

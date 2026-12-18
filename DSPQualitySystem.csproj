@@ -1,8 +1,13 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    DSP Quality System.
-    net472 mirrors the game's Mono/Unity runtime; BepInEx 5.4.21 + GameLibs 0.10.35.29088.
+    DSP Quality System - DSPCore 0.2.0 native migration (v0.21.0).
+    net472 mirrors the game's Mono/Unity runtime; GameLibs 0.10.35.29088.
+    BepInEx 5.4.17 and 0Harmony 2.5.5 are referenced from the local game install so the
+    compile-time baseline matches the runtime DSPCore 0.2.0 was built against.
+    DSPCore.dll is a dev-only compile reference from refs\DSPCore.dll (official package
+    DSPModding-DSPCore-0.2.0, SHA256 C012B06B72F70F653664C62D83BAD51D5BDFA228CE8E560ACE36D8FB9052BCB2).
+    Private=false: never copied to bin\, never packaged.
     GameLibs carries Assembly-CSharp.dll and UnityEngine.UI.dll only, so the remaining
     UnityEngine modules come from the local game installation (default) or from
     tools\unity-refs (portable copy in the handoff package). Private=false either way:
@@ -14,10 +19,10 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>DSPQualitySystem</AssemblyName>
     <RootNamespace>DSPQualitySystem</RootNamespace>
-    <Version>0.20.1</Version>
-    <AssemblyVersion>0.20.1.0</AssemblyVersion>
-    <FileVersion>0.20.1.0</FileVersion>
-    <Description>DSP Quality System - linear inc tables, product inc pool, build quality</Description>
+    <Version>0.21.0</Version>
+    <AssemblyVersion>0.21.0.0</AssemblyVersion>
+    <FileVersion>0.21.0.0</FileVersion>
+    <Description>DSP Quality System - DSPCore 0.2.0 native quality-point economy (linear inc tables, product inc pool, build quality, quality filters)</Description>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <DebugType>none</DebugType>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -35,8 +40,21 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="BepInEx.Core" Version="5.4.21" PrivateAssets="all" />
     <PackageReference Include="DysonSphereProgram.GameLibs" Version="0.10.35.29088-r.0" ExcludeAssets="runtime" />
+    <!-- DSPCore 0.2.0 authoring reference: compile only, supplied at runtime by DSPCore 0.2.0. -->
+    <Reference Include="DSPCore">
+      <HintPath>$(MSBuildThisFileDirectory)refs\DSPCore.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- Runtime baseline used by DSPCore 0.2.0 (BepInEx 5.4.17 + 0Harmony 2.5.5 in the game's BepInEx\core). -->
+    <Reference Include="BepInEx">
+      <HintPath>$(GameDir)\BepInEx\core\BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(GameDir)\BepInEx\core\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework.TrimEnd(`0123456789`))' == 'net'">
@@ -61,5 +79,4 @@
   </Target>
 
 </Project>
-
 

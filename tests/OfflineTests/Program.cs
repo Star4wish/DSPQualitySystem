@@ -26,12 +26,12 @@ namespace DSPQualitySystem.OfflineTests
             Check("config / rule clamps", CheckClamps);
             Check("JSON round trip (schema + tricky strings)", CheckJsonRoundTrip);
             Check("save guard (seed / gameName / schema version)", CheckSaveGuard);
-            Check("save blob codec (append / read back, lengths 1..65536)", CheckSaveBlobRoundTrip);
-            Check("save blob codec rejects (empty / truncated / bad length / bad magic)", CheckSaveBlobRejects);
-            Check("save blob codec vanilla prefix (VFSAVE header + 200 KB payload)", CheckSaveBlobVanillaPrefix);
-            Check("save blob codec double append (only the last trailer is at EOF)", CheckSaveBlobDoubleAppend);
-            Check("save blob codec shared trailer (another mod appended after us)", CheckSaveBlobSharedTrailer);
-            Check("save blob codec arguments (null / empty payload rejected)", CheckSaveBlobArguments);
+            Check("sidecar codec (DSPCore block: length + UTF-8 JSON round trip, 1 B..200 KB)", CheckSidecarCodecRoundTrip);
+            Check("sidecar codec rejects (empty / truncated / bad length / bad UTF-8)", CheckSidecarCodecRejects);
+            Check("sidecar codec arguments (null writer / empty payload rejected)", CheckSidecarCodecArguments);
+            Check("migration audit: DSPCore bind / lifecycle / Mod.Patch / no old save hooks", CheckMigrationBindingsAudit);
+            Check("migration audit: 16 OptionsSection bindings, defaults and localized labels", CheckMigrationConfigAudit);
+            Check("migration audit: csproj Private=false, official ref hash, manifest, built DLL refs", CheckMigrationPackagingAudit);
             Check("miner roll distribution (2% and 8% per item)", CheckMinerRollDistribution);
             Check("upgrade roll (100% must upgrade, 6% distribution)", CheckUpgradeRoll);
             Check("fractionator input level (num3 recompute + clamp)", CheckFractionatorInputLevel);

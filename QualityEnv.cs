@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 
 namespace DSPQualitySystem
@@ -17,6 +18,17 @@ namespace DSPQualitySystem
         private static int _planetId = -1;
         private static int _lastPlanetId = -1;
         private static readonly HashSet<string> _warned = new HashSet<string>();
+        private struct PendingWarning
+        {
+            public string Key;
+            public string Message;
+        }
+
+        // v0.21.0: once-per-key warnings also become DSPCore diagnostics. Patch callbacks may run
+        // on parallel factory worker threads, while DSPCore's diagnostic list is main-thread only;
+        // the warning is queued and flushed from Plugin's DSPCore Lifecycle.OnUpdate tick.
+        private static readonly ConcurrentQueue<PendingWarning> PendingDiagnostics =
+            new ConcurrentQueue<PendingWarning>();
 
         /// <summary>The planet id of the serial GameTick currently in scope, or -1 between ticks/on worker threads.</summary>
         public static int AmbientPlanetId
@@ -87,11 +99,13 @@ namespace DSPQualitySystem
                 {
                     return;
                 }
+                string message = "[QSystem][patch] " + key + " failed: " + e;
                 var log = Plugin.Log;
                 if (log != null)
                 {
-                    log.LogWarning("[QSystem][patch] " + key + " failed: " + e);
+                    log.LogWarning(message);
                 }
+                PendingDiagnostics.Enqueue(new PendingWarning { Key = key, Message = message });
             }
             catch (Exception)
             {
@@ -108,10 +122,38 @@ namespace DSPQualitySystem
                 {
                     return;
                 }
+                PendingDiagnostics.Enqueue(new PendingWarning { Key = key, Message = message });
                 var log = Plugin.Log;
                 if (log != null)
                 {
                     log.LogWarning("[QSystem] " + message);
+                }
+            }
+            catch (Exception)
+            {
+                // never let diagnostics break the game
+            }
+        }
+
+        /// <summary>
+        /// v0.21.0: drain queued warnings into DSPCore's diagnostic registry (main thread only).
+        /// Called from the Lifecycle.OnUpdate tick. Never throws into the game loop.
+        /// </summary>
+        public static void FlushDiagnostics()
+        {
+            try
+            {
+                PendingWarning warning;
+                while (PendingDiagnostics.TryDequeue(out warning))
+                {
+                    try
+                    {
+                        DSPCore.Diagnostics.Warn(Plugin.GUID, "qualitysystem." + warning.Key, warning.Message);
+                    }
+                    catch (Exception)
+                    {
+                        // Diagnostics must never affect gameplay; the BepInEx log already has the line.
+                    }
                 }
             }
             catch (Exception)

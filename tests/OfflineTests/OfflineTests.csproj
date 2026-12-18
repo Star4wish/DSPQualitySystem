@@ -27,13 +27,14 @@
     <Compile Include="Checks.P5Halo.cs" />
     <Compile Include="Checks.P5HaloCfg.cs" />
     <Compile Include="Checks.P5Bonus.cs" />
-    <Compile Include="Checks.SaveBlob.cs" />
     <Compile Include="Checks.P4Storage.cs" />
     <Compile Include="Checks.SplitterFilter.cs" />
     <Compile Include="Checks.P5SorterFilter.cs" />
     <Compile Include="Checks.P5QualityFilter.cs" />
     <Compile Include="Checks.P5Badges.cs" />
     <Compile Include="Checks.CfgText.cs" />
+    <Compile Include="Checks.MigrationAudit.cs" />
+    <Compile Include="Checks.SidecarCodec.cs" />
     <Compile Include="Checks.P5Miner.cs" />
     <Compile Include="Checks.P5Fix.cs" />
     <Compile Include="Checks.P5InstantBuild.cs" />
@@ -54,8 +55,7 @@
     <Compile Include="..\..\QualityBlueprintPlan.cs" Link="QualityBlueprintPlan.cs" />
     <Compile Include="..\..\Save\JsonLite.cs" Link="JsonLite.cs" />
     <Compile Include="..\..\Save\SaveGuard.cs" Link="SaveGuard.cs" />
-    <Compile Include="..\..\Save\QualityBlobCodec.cs" Link="QualityBlobCodec.cs" />
+    <Compile Include="..\..\Save\QualitySidecarCodec.cs" Link="QualitySidecarCodec.cs" />
   </ItemGroup>
 
 </Project>
-

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.21.0
+
+- **DSPCore 0.2.0 原生迁移**：
+  - 入口声明 `[BepInDependency(DSPCorePlugin.PluginGuid)]`，`Awake` 通过 `DspCore.Bind(this)` 获取 `ModContext`；不再依赖 CommonAPI / LDBTool / DSPModSave；按 DSPCore 建议调用 `Mod.BlockCompetitiveUpload()`（只阻断银河系/排行榜竞争上传，保留本地/平台成就）。
+  - 16 个玩家配置键改为 DSPCore `OptionsSection("quality").ForSettingsPage()` + `OptionEntry<T>`（原 `[quality]` 段、键名、默认值与 cfg 中文注释/旧键清理逻辑保留），新增中英文本地化标签/提示并显示在原版「设置 → 模组设置」页。
+  - 每帧轮询/热键/光环刷新/容器泵改由 `Lifecycle.OnUpdate` 驱动；销毁清理改由 `Lifecycle.OnDestroyed` 驱动（解除 Harmony、释放光环对象、退订角标事件）。
+  - Harmony 游戏补丁原样保留（品质数表、采集/生产/建造/过滤/角标/光环等业务没有 DSPCore 等价 API），安装入口收敛到 DSPCore `Mod.Patch("dsp.qualitysystem:game-hooks", ...)`，纳入 DSPCore 补丁清单与错误诊断。
+  - 告警/启动异常改走 DSPCore `Diagnostics` / `Errors`；工作线程告警先入线程安全队列、由主线程 tick 刷新，避免并发写 DSPCore 诊断表。
+  - **存档切换为 DSPCore Saves 侧车**：`Mod.Save(QualitySave.ExportSidecar, ImportSidecar, IntoOtherSave)`，品质数据写入 `<存档名>.dspcore` 的独立块（保留原 JSON schema 1 的全部字段、存档名/种子校验；块内帧为 `[int32 UTF-8 字节长度][UTF-8 JSON]`）。删除旧 `.dsv` 尾部内嵌块读写器 `QualityBlobCodec` 与 `P1_SaveHooks`（`GameData.Export/Import`、`GameSave.Save/LoadCurrentGame`、`GameData.NewGame` 钩子）。**不迁移 v0.20.1 及更早存档的品质数据**。
+  - 工程改为引用 `refs\DSPCore.dll`（官方 0.2.0，SHA256 `C012B06B…2BCB2`，`Private=false`，不入包）及游戏内 `BepInEx 5.4.17` / `0Harmony 2.5.5` 运行时程序集；移除 `BepInEx.Core` NuGet 引用。R2 manifest 依赖改为 `xiaoye97-BepInEx-5.4.17` + `DSPModding-DSPCore-0.2.0`。
+  - 离线测试更新为侧车 codec 测试 + DSPCore 迁移静态/PE 元数据审计（共 89 checks 全部通过）。
+  - 未执行游戏内运行验证；详见仓库 `文档\DSPCore-0.2.0-迁移说明.md` 的已知风险与未验证项。
+
 ## 0.20.1
 
 - **星环（OrbitalRing）兼容修复（仅检测到该 Mod 时启用，全反射不硬依赖）**：

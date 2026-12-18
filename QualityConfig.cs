@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using BepInEx.Configuration;
+using DSPCore;
 
 namespace DSPQualitySystem
 {
@@ -229,73 +230,96 @@ namespace DSPQualitySystem
 
         // ---------------------------------------------------------------- player-facing entries
         // Order matches the published config layout: isolation, bonus switches, visualisation.
-        public static ConfigEntry<bool> IsolateBuildingStacks;
-        public static ConfigEntry<bool> IsolateStorageContainers;
+        // v0.21.0: DSPCore OptionEntry<T> replaces hand-written BepInEx ConfigEntry<T> bindings.
+        // The OptionSection keeps the original [quality] section, keys and defaults, and exposes
+        // the same 16 switches on the game's native Mod settings page with localized labels.
+        public static OptionEntry<bool> IsolateBuildingStacks;
+        public static OptionEntry<bool> IsolateStorageContainers;
 
-        public static ConfigEntry<bool> SpeedBonus;
-        public static ConfigEntry<bool> ChargeBonus;
+        public static OptionEntry<bool> SpeedBonus;
+        public static OptionEntry<bool> ChargeBonus;
         // v0.12.0 (task-16) "A class" five: one independent switch per facility bonus.
-        public static ConfigEntry<bool> LabSpeedBonus;
-        public static ConfigEntry<bool> TurretFireRateBonus;
-        public static ConfigEntry<bool> PowerGenBonus;
-        public static ConfigEntry<bool> LauncherSpeedBonus;
-        public static ConfigEntry<bool> SprayerIncBonus;
+        public static OptionEntry<bool> LabSpeedBonus;
+        public static OptionEntry<bool> TurretFireRateBonus;
+        public static OptionEntry<bool> PowerGenBonus;
+        public static OptionEntry<bool> LauncherSpeedBonus;
+        public static OptionEntry<bool> SprayerIncBonus;
 
         // v0.14.0 (P6): per-item quality badges on item icons. Pure display: nothing is saved.
-        public static ConfigEntry<bool> ItemQualityBadges;
-        public static ConfigEntry<string> ItemQualityBadgeStyle;
-        public static ConfigEntry<int> ItemQualityBadgeMinPoints;
+        public static OptionEntry<bool> ItemQualityBadges;
+        public static OptionEntry<string> ItemQualityBadgeStyle;
+        public static OptionEntry<int> ItemQualityBadgeMinPoints;
 
         // v0.11.9 (task-19) / v0.12.2: max-quality visual marker.
-        public static ConfigEntry<string> TenPointMarkerStyle;
-        public static ConfigEntry<float> TenPointHaloSize;
-        public static ConfigEntry<bool> TenPointHaloPulse;
-        public static ConfigEntry<float> TenPointHaloSpin;
+        public static OptionEntry<string> TenPointMarkerStyle;
+        public static OptionEntry<float> TenPointHaloSize;
+        public static OptionEntry<bool> TenPointHaloPulse;
+        public static OptionEntry<float> TenPointHaloSpin;
 
-        public static void Init(ConfigFile cfg)
+        public static void Init(ModContext mod)
         {
+            if (mod == null)
+            {
+                throw new ArgumentNullException("mod");
+            }
+
             // v0.15.0 hotfix: the Chinese descriptions live in QualityConfigText so the live entries and
             // the file text builder (which rewrites the cfg when it still contains legacy keys) can never
             // drift apart. Defaults stay literal here and match QualityConfigText.PlayerEntries[*].DefaultText.
+            // v0.21.0: one DSPCore OptionSection owns all 16 keys in the original [quality] section and
+            // binds them to the plugin's existing ConfigFile (BepInEx\config\dsp.qualitysystem.cfg).
+            OptionSection quality = mod.OptionsSection(Section).ForSettingsPage();
             // ---- isolation ----
-            IsolateBuildingStacks = cfg.Bind(Section, "isolateBuildingStacks", true,
-                QualityConfigText.DescriptionOf("isolateBuildingStacks"));
-            IsolateStorageContainers = cfg.Bind(Section, "isolateStorageContainers", true,
-                QualityConfigText.DescriptionOf("isolateStorageContainers"));
+            IsolateBuildingStacks = Present(quality.BindBool("isolateBuildingStacks", true,
+                QualityConfigText.DescriptionOf("isolateBuildingStacks")), "isolateBuildingStacks", 10);
+            IsolateStorageContainers = Present(quality.BindBool("isolateStorageContainers", true,
+                QualityConfigText.DescriptionOf("isolateStorageContainers")), "isolateStorageContainers", 20);
 
             // ---- quality bonus switches ----
-            SpeedBonus = cfg.Bind(Section, "speedBonus", true,
-                QualityConfigText.DescriptionOf("speedBonus"));
-            ChargeBonus = cfg.Bind(Section, "chargeBonus", true,
-                QualityConfigText.DescriptionOf("chargeBonus"));
-            LabSpeedBonus = cfg.Bind(Section, "labSpeedBonus", true,
-                QualityConfigText.DescriptionOf("labSpeedBonus"));
-            TurretFireRateBonus = cfg.Bind(Section, "turretFireRateBonus", true,
-                QualityConfigText.DescriptionOf("turretFireRateBonus"));
-            PowerGenBonus = cfg.Bind(Section, "powerGenBonus", true,
-                QualityConfigText.DescriptionOf("powerGenBonus"));
-            LauncherSpeedBonus = cfg.Bind(Section, "launcherSpeedBonus", true,
-                QualityConfigText.DescriptionOf("launcherSpeedBonus"));
-            SprayerIncBonus = cfg.Bind(Section, "sprayerIncBonus", true,
-                QualityConfigText.DescriptionOf("sprayerIncBonus"));
+            SpeedBonus = Present(quality.BindBool("speedBonus", true,
+                QualityConfigText.DescriptionOf("speedBonus")), "speedBonus", 30);
+            ChargeBonus = Present(quality.BindBool("chargeBonus", true,
+                QualityConfigText.DescriptionOf("chargeBonus")), "chargeBonus", 40);
+            LabSpeedBonus = Present(quality.BindBool("labSpeedBonus", true,
+                QualityConfigText.DescriptionOf("labSpeedBonus")), "labSpeedBonus", 50);
+            TurretFireRateBonus = Present(quality.BindBool("turretFireRateBonus", true,
+                QualityConfigText.DescriptionOf("turretFireRateBonus")), "turretFireRateBonus", 60);
+            PowerGenBonus = Present(quality.BindBool("powerGenBonus", true,
+                QualityConfigText.DescriptionOf("powerGenBonus")), "powerGenBonus", 70);
+            LauncherSpeedBonus = Present(quality.BindBool("launcherSpeedBonus", true,
+                QualityConfigText.DescriptionOf("launcherSpeedBonus")), "launcherSpeedBonus", 80);
+            SprayerIncBonus = Present(quality.BindBool("sprayerIncBonus", true,
+                QualityConfigText.DescriptionOf("sprayerIncBonus")), "sprayerIncBonus", 90);
 
             // ---- visualisation ----
-            ItemQualityBadges = cfg.Bind(Section, "itemQualityBadges", true,
-                QualityConfigText.DescriptionOf("itemQualityBadges"));
-            ItemQualityBadgeStyle = cfg.Bind(Section, "itemQualityBadgeStyle", "number",
-                QualityConfigText.DescriptionOf("itemQualityBadgeStyle"));
-            ItemQualityBadgeMinPoints = cfg.Bind(Section, "itemQualityBadgeMinPoints", 1,
-                QualityConfigText.DescriptionOf("itemQualityBadgeMinPoints"));
-            TenPointMarkerStyle = cfg.Bind(Section, "tenPointMarkerStyle", "auto",
-                QualityConfigText.DescriptionOf("tenPointMarkerStyle"));
-            TenPointHaloSize = cfg.Bind(Section, "tenPointHaloSize", 0.3f,
-                QualityConfigText.DescriptionOf("tenPointHaloSize"));
-            TenPointHaloPulse = cfg.Bind(Section, "tenPointHaloPulse", true,
-                QualityConfigText.DescriptionOf("tenPointHaloPulse"));
-            TenPointHaloSpin = cfg.Bind(Section, "tenPointHaloSpin", 1f,
-                QualityConfigText.DescriptionOf("tenPointHaloSpin"));
+            ItemQualityBadges = Present(quality.BindBool("itemQualityBadges", true,
+                QualityConfigText.DescriptionOf("itemQualityBadges")), "itemQualityBadges", 100);
+            ItemQualityBadgeStyle = Present(quality.BindString("itemQualityBadgeStyle", "number",
+                QualityConfigText.DescriptionOf("itemQualityBadgeStyle")), "itemQualityBadgeStyle", 110);
+            ItemQualityBadgeMinPoints = Present(quality.BindInt("itemQualityBadgeMinPoints", 1,
+                QualityConfigText.DescriptionOf("itemQualityBadgeMinPoints")), "itemQualityBadgeMinPoints", 120);
+            TenPointMarkerStyle = Present(quality.BindString("tenPointMarkerStyle", "auto",
+                QualityConfigText.DescriptionOf("tenPointMarkerStyle")), "tenPointMarkerStyle", 130);
+            TenPointHaloSize = Present(quality.BindFloat("tenPointHaloSize", 0.3f,
+                QualityConfigText.DescriptionOf("tenPointHaloSize")), "tenPointHaloSize", 140);
+            TenPointHaloPulse = Present(quality.BindBool("tenPointHaloPulse", true,
+                QualityConfigText.DescriptionOf("tenPointHaloPulse")), "tenPointHaloPulse", 150);
+            TenPointHaloSpin = Present(quality.BindFloat("tenPointHaloSpin", 1f,
+                QualityConfigText.DescriptionOf("tenPointHaloSpin")), "tenPointHaloSpin", 160);
 
-            MigrateCfgLayout(cfg);
+            MigrateCfgLayout(mod.Config);
+        }
+
+        /// <summary>
+        /// Marks a bound DSPCore option visible in the native Mod settings page, with a localized
+        /// label key and a localized tooltip key registered by QualityLocalization. The raw
+        /// description passed to Bind* stays the full Chinese cfg comment.
+        /// </summary>
+        private static OptionEntry<T> Present<T>(OptionEntry<T> entry, string key, int order)
+        {
+            entry.ShowInSettings(QualityLocalization.OptionNameKey(key), order, true);
+            entry.Tooltip = QualityLocalization.OptionTipKey(key);
+            return entry;
         }
 
         /// <summary>
@@ -339,7 +363,9 @@ namespace DSPQualitySystem
 
                 // Step 3: keep the player's values (BepInEx already loaded them for the 16 bound keys, but
                 // parse ourselves so a duplicated/merged file cannot leak a stale value). Setting the
-                // entries must not trigger BepInEx's own Save() - that would write the orphans back.
+                // DSPCore OptionEntry values must not trigger BepInEx's own Save() either - that would
+                // write the orphans back. Going through OptionEntry<T>.Value also refreshes the
+                // DSPCore option cache through ConfigFile.SettingChanged.
                 bool saveOnSet = cfg.SaveOnConfigSet;
                 cfg.SaveOnConfigSet = false;
                 try
@@ -347,11 +373,10 @@ namespace DSPQualitySystem
                     for (int i = 0; i < QualityConfigText.PlayerEntries.Length; i++)
                     {
                         QualityConfigText.CfgEntry def = QualityConfigText.PlayerEntries[i];
-                        ConfigEntryBase entry = FindEntry(def.Key);
                         string raw = null;
-                        if (entry != null && parsed.TryGetValue(def.Key, out raw))
+                        if (parsed.TryGetValue(def.Key, out raw))
                         {
-                            ApplyParsedValue(entry, raw);
+                            ApplyParsedOption(def.Key, raw);
                         }
                     }
                 }
@@ -365,10 +390,9 @@ namespace DSPQualitySystem
                 for (int i = 0; i < QualityConfigText.PlayerEntries.Length; i++)
                 {
                     QualityConfigText.CfgEntry def = QualityConfigText.PlayerEntries[i];
-                    ConfigEntryBase entry = FindEntry(def.Key);
                     values.Add(new KeyValuePair<string, string>(
                         def.Key,
-                        entry == null ? def.DefaultText : FormatEntryValue(entry)));
+                        FormatOptionValue(def.Key)));
                 }
 
                 File.WriteAllText(path, QualityConfigText.BuildCfgText(Plugin.VERSION, values),
@@ -377,8 +401,12 @@ namespace DSPQualitySystem
                 // Step 5: forget the legacy entries inside BepInEx as well.
                 ClearOrphanedEntries(cfg);
 
-                Plugin.Log.LogInfo("[QSystem][config] rewrote cfg with cleaned Chinese layout ("
-                    + QualityConfigText.PlayerEntries.Length + " keys, dropped " + dropped + " legacy keys)");
+                var log = Plugin.Log;
+                if (log != null)
+                {
+                    log.LogInfo("[QSystem][config] rewrote cfg with cleaned Chinese layout ("
+                        + QualityConfigText.PlayerEntries.Length + " keys, dropped " + dropped + " legacy keys)");
+                }
             }
             catch (Exception e)
             {
@@ -386,105 +414,108 @@ namespace DSPQualitySystem
             }
         }
 
-        private static ConfigEntryBase FindEntry(string key)
+        private static void ApplyParsedOption(string key, string raw)
         {
             switch (key)
             {
-                case "isolateBuildingStacks": return IsolateBuildingStacks;
-                case "isolateStorageContainers": return IsolateStorageContainers;
-                case "speedBonus": return SpeedBonus;
-                case "chargeBonus": return ChargeBonus;
-                case "labSpeedBonus": return LabSpeedBonus;
-                case "turretFireRateBonus": return TurretFireRateBonus;
-                case "powerGenBonus": return PowerGenBonus;
-                case "launcherSpeedBonus": return LauncherSpeedBonus;
-                case "sprayerIncBonus": return SprayerIncBonus;
-                case "itemQualityBadges": return ItemQualityBadges;
-                case "itemQualityBadgeStyle": return ItemQualityBadgeStyle;
-                case "itemQualityBadgeMinPoints": return ItemQualityBadgeMinPoints;
-                case "tenPointMarkerStyle": return TenPointMarkerStyle;
-                case "tenPointHaloSize": return TenPointHaloSize;
-                case "tenPointHaloPulse": return TenPointHaloPulse;
-                case "tenPointHaloSpin": return TenPointHaloSpin;
-                default: return null;
+                case "isolateBuildingStacks": ApplyBool(IsolateBuildingStacks, raw); break;
+                case "isolateStorageContainers": ApplyBool(IsolateStorageContainers, raw); break;
+                case "speedBonus": ApplyBool(SpeedBonus, raw); break;
+                case "chargeBonus": ApplyBool(ChargeBonus, raw); break;
+                case "labSpeedBonus": ApplyBool(LabSpeedBonus, raw); break;
+                case "turretFireRateBonus": ApplyBool(TurretFireRateBonus, raw); break;
+                case "powerGenBonus": ApplyBool(PowerGenBonus, raw); break;
+                case "launcherSpeedBonus": ApplyBool(LauncherSpeedBonus, raw); break;
+                case "sprayerIncBonus": ApplyBool(SprayerIncBonus, raw); break;
+                case "itemQualityBadges": ApplyBool(ItemQualityBadges, raw); break;
+                case "itemQualityBadgeStyle": ApplyString(ItemQualityBadgeStyle, raw); break;
+                case "itemQualityBadgeMinPoints": ApplyInt(ItemQualityBadgeMinPoints, raw); break;
+                case "tenPointMarkerStyle": ApplyString(TenPointMarkerStyle, raw); break;
+                case "tenPointHaloSize": ApplyFloat(TenPointHaloSize, raw); break;
+                case "tenPointHaloPulse": ApplyBool(TenPointHaloPulse, raw); break;
+                case "tenPointHaloSpin": ApplyFloat(TenPointHaloSpin, raw); break;
             }
         }
 
-        private static void ApplyParsedValue(ConfigEntryBase entry, string raw)
+        private static void ApplyBool(OptionEntry<bool> entry, string raw)
         {
-            object current = entry.BoxedValue;
-            if (current is bool)
+            bool value;
+            if (entry != null && bool.TryParse(raw, out value) && value != entry.Value)
             {
-                bool v;
-                if (bool.TryParse(raw, out v) && v != (bool)current)
-                {
-                    entry.BoxedValue = v;
-                }
-
-                return;
-            }
-
-            if (current is int)
-            {
-                int v;
-                if (int.TryParse(raw, System.Globalization.NumberStyles.Integer,
-                        System.Globalization.CultureInfo.InvariantCulture, out v) && v != (int)current)
-                {
-                    entry.BoxedValue = v;
-                }
-
-                return;
-            }
-
-            if (current is float)
-            {
-                float v;
-                if (float.TryParse(raw, System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture, out v)
-                    && !float.IsNaN(v) && !float.IsInfinity(v) && v != (float)current)
-                {
-                    entry.BoxedValue = v;
-                }
-
-                return;
-            }
-
-            if (current is string)
-            {
-                string v = raw == null ? string.Empty : raw.Trim();
-                if (v.Length > 0 && !string.Equals(v, (string)current, StringComparison.Ordinal))
-                {
-                    entry.BoxedValue = v;
-                }
+                entry.Value = value;
             }
         }
 
-        private static string FormatEntryValue(ConfigEntryBase entry)
+        private static void ApplyInt(OptionEntry<int> entry, string raw)
         {
-            object v = entry.BoxedValue;
-            if (v is bool)
+            int value;
+            if (entry != null
+                && int.TryParse(raw, System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out value)
+                && value != entry.Value)
             {
-                return (bool)v ? "true" : "false";
+                entry.Value = value;
             }
+        }
 
-            if (v is int)
+        private static void ApplyFloat(OptionEntry<float> entry, string raw)
+        {
+            float value;
+            if (entry != null
+                && float.TryParse(raw, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out value)
+                && !float.IsNaN(value) && !float.IsInfinity(value) && value != entry.Value)
             {
-                return ((int)v).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                entry.Value = value;
             }
+        }
 
-            if (v is float)
+        private static void ApplyString(OptionEntry<string> entry, string raw)
+        {
+            string value = raw == null ? string.Empty : raw.Trim();
+            if (entry != null && value.Length > 0 && !string.Equals(value, entry.Value, StringComparison.Ordinal))
             {
-                float f = (float)v;
-                if (float.IsNaN(f) || float.IsInfinity(f))
-                {
-                    f = 0f;
-                }
-
-                return f.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+                entry.Value = value;
             }
+        }
 
-            string s = v as string;
-            return s ?? string.Empty;
+        private static string FormatOptionValue(string key)
+        {
+            switch (key)
+            {
+                case "isolateBuildingStacks": return FormatBool(IsolateBuildingStacks.Value);
+                case "isolateStorageContainers": return FormatBool(IsolateStorageContainers.Value);
+                case "speedBonus": return FormatBool(SpeedBonus.Value);
+                case "chargeBonus": return FormatBool(ChargeBonus.Value);
+                case "labSpeedBonus": return FormatBool(LabSpeedBonus.Value);
+                case "turretFireRateBonus": return FormatBool(TurretFireRateBonus.Value);
+                case "powerGenBonus": return FormatBool(PowerGenBonus.Value);
+                case "launcherSpeedBonus": return FormatBool(LauncherSpeedBonus.Value);
+                case "sprayerIncBonus": return FormatBool(SprayerIncBonus.Value);
+                case "itemQualityBadges": return FormatBool(ItemQualityBadges.Value);
+                case "itemQualityBadgeStyle": return ItemQualityBadgeStyle.Value ?? string.Empty;
+                case "itemQualityBadgeMinPoints": return ItemQualityBadgeMinPoints.Value.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture);
+                case "tenPointMarkerStyle": return TenPointMarkerStyle.Value ?? string.Empty;
+                case "tenPointHaloSize": return FormatFloat(TenPointHaloSize.Value);
+                case "tenPointHaloPulse": return FormatBool(TenPointHaloPulse.Value);
+                case "tenPointHaloSpin": return FormatFloat(TenPointHaloSpin.Value);
+                default: return string.Empty;
+            }
+        }
+
+        private static string FormatBool(bool value)
+        {
+            return value ? "true" : "false";
+        }
+
+        private static string FormatFloat(float value)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value))
+            {
+                value = 0f;
+            }
+            return value.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         private static void ClearOrphanedEntries(ConfigFile cfg)

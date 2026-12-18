@@ -511,5 +511,69 @@ namespace DSPQualitySystem.Patches
             Plugin.Log.LogInfo("[QSystem][halo] hidden (" + reason + ")");
         }
 
+        /// <summary>
+        /// v0.21.0: DSPCore Lifecycle.OnDestroyed cleanup. Releases the runtime HUD objects,
+        /// pooled ring objects, generated texture/mesh/material and clears state. Safe to call
+        /// when the halo was never installed.
+        /// </summary>
+        public static void Shutdown()
+        {
+            try
+            {
+                _installed = false;
+                for (int i = 0; i < Pool.Count; i++)
+                {
+                    HaloInstance entry = Pool[i];
+                    if (entry != null && entry.go != null)
+                    {
+                        UnityEngine.Object.Destroy(entry.go);
+                    }
+                }
+                Pool.Clear();
+                Ids.Clear();
+                CandidateIds.Clear();
+                Positions.Clear();
+                Tops.Clear();
+                Distances.Clear();
+                Radii.Clear();
+                Sprites.Clear();
+                if (_canvas != null)
+                {
+                    UnityEngine.Object.Destroy(_canvas.gameObject);
+                }
+                if (_root != null)
+                {
+                    UnityEngine.Object.Destroy(_root.gameObject);
+                }
+                if (_texture != null)
+                {
+                    UnityEngine.Object.Destroy(_texture);
+                }
+                if (_quadMesh != null)
+                {
+                    UnityEngine.Object.Destroy(_quadMesh);
+                }
+                if (_materialTemplate != null)
+                {
+                    UnityEngine.Object.Destroy(_materialTemplate);
+                }
+                _canvas = null;
+                _graphic = null;
+                _root = null;
+                _texture = null;
+                _quadMesh = null;
+                _materialTemplate = null;
+                _screenSpace = false;
+                _reason = "destroyed";
+                _marked = 0;
+                _visible = 0;
+                _tickCounter = 0;
+            }
+            catch (Exception)
+            {
+                // Teardown must never throw during engine shutdown.
+            }
+        }
+
     }
 }
