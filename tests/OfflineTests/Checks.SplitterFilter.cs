@@ -93,40 +93,35 @@ namespace DSPQualitySystem.OfflineTests
             int[] candidates = new int[4];
 
             int count = QualityMath.PlanSplitterRoute(1001, 5, rules, belts, outputs, candidates);
-            Assert(count == 4, "no rules: every output port is a candidate");
-            Assert(candidates[0] == 0 && candidates[1] == 1 && candidates[2] == 2 && candidates[3] == 3,
-                "no rules: candidates follow the vanilla output order");
+            Assert(count == 0, "no rules: the rule planner returns nothing (the fallback owns plain ports)");
 
             rules[0] = QualityMath.PackSplitterRule(1001, 5);
             count = QualityMath.PlanSplitterRoute(1001, 7, rules, belts, outputs, candidates);
-            Assert(count == 4 && candidates[0] == 0, "matching rule port is tried first");
+            Assert(count == 1 && candidates[0] == 0, "matching rule port is tried first");
             count = QualityMath.PlanSplitterRoute(1001, 3, rules, belts, outputs, candidates);
-            Assert(count == 3, "low quality skips the rule port");
-            Assert(candidates[0] == 1 && candidates[1] == 2 && candidates[2] == 3,
-                "low quality falls back to the rule-less ports in vanilla order");
+            Assert(count == 0, "low quality matches no rule port");
             count = QualityMath.PlanSplitterRoute(1101, 9, rules, belts, outputs, candidates);
-            Assert(count == 3 && candidates[0] == 1, "another item falls back to the rule-less ports");
+            Assert(count == 0, "another item matches no rule port");
             count = QualityMath.PlanSplitterRoute(1001, 5, rules, belts, outputs, candidates);
-            Assert(count == 4 && candidates[0] == 0, "exactly N points satisfies the rule (inclusive geq)");
+            Assert(count == 1 && candidates[0] == 0, "exactly N points satisfies the rule (inclusive geq)");
 
             // Two tiers of the same item: the stricter rule owns the better cargo.
             rules[1] = QualityMath.PackSplitterRule(1001, 2);
             count = QualityMath.PlanSplitterRoute(1001, 3, rules, belts, outputs, candidates);
-            Assert(count == 3 && candidates[0] == 1, "middle quality goes to the geq 2 port");
+            Assert(count == 1 && candidates[0] == 1, "middle quality goes to the geq 2 port");
             count = QualityMath.PlanSplitterRoute(1001, 7, rules, belts, outputs, candidates);
-            Assert(count == 4 && candidates[0] == 0 && candidates[1] == 1,
+            Assert(count == 2 && candidates[0] == 0 && candidates[1] == 1,
                 "best quality goes to the strictest port first, then the looser one");
             count = QualityMath.PlanSplitterRoute(1001, 1, rules, belts, outputs, candidates);
-            Assert(count == 2 && candidates[0] == 2 && candidates[1] == 3,
-                "below every tier falls back to the rule-less ports only");
+            Assert(count == 0, "below every tier matches no rule port (the fallback handles plain ports)");
 
-            // A rule on a later port is still tried before the rule-less ports.
+            // A rule on a later port is still tried before a rule-less port.
             rules[2] = QualityMath.PackSplitterRule(1001, 5);
             count = QualityMath.PlanSplitterRoute(1001, 5, rules, belts, outputs, candidates);
-            Assert(count == 4 && candidates[0] == 0 && candidates[1] == 2,
-                "equal minimum: ascending port order is preserved");
+            Assert(count == 3 && candidates[0] == 0 && candidates[1] == 2 && candidates[2] == 1,
+                "equal minimum: ascending port order is preserved before the looser tier");
 
-            // Ties keep ascending port order; rule-less ports keep the vanilla order.
+            // Ties keep ascending port order.
             rules[3] = QualityMath.PackSplitterRule(1001, 5);
             count = QualityMath.PlanSplitterRoute(1001, 5, rules, belts, outputs, candidates);
             Assert(count == 4, "four matching ports are all candidates");
@@ -148,15 +143,18 @@ namespace DSPQualitySystem.OfflineTests
             rulesPort0[0] = QualityMath.PackSplitterRule(1001, 5);
             int[] outputsNoPort0 = new int[] { 12, 13, 14, 0 };
             count = QualityMath.PlanSplitterRoute(1001, 9, rulesPort0, belts, outputsNoPort0, candidates);
-            Assert(count == 3, "a rule port that is currently an input is skipped");
-            Assert(candidates[0] == 1 && candidates[1] == 2 && candidates[2] == 3,
-                "skipped rule port is not replaced by anything else");
+            Assert(count == 0, "a rule port that is currently an input is skipped");
+            int[] fallbackCandidates = new int[4];
+            count = QualityMath.PlanSplitterFallback(rulesPort0, belts, outputsNoPort0, fallbackCandidates);
+            Assert(count == 3 && fallbackCandidates[0] == 1 && fallbackCandidates[1] == 2
+                && fallbackCandidates[2] == 3,
+                "the fallback owns the rule-less outputs and skips the input/rule port");
 
             // Item 0 rule (quality only) can own any item at the port.
             int[] anyRules = new int[4];
             anyRules[3] = QualityMath.PackSplitterRule(0, 6);
             count = QualityMath.PlanSplitterRoute(2002, 6, anyRules, belts, outputs, candidates);
-            Assert(count == 4 && candidates[0] == 3, "any-item quality rule owns its port for any item");
+            Assert(count == 1 && candidates[0] == 3, "any-item quality rule owns its port for any item");
 
             // Degenerate input.
             Assert(QualityMath.PlanSplitterRoute(1001, 5, null, belts, outputs, candidates) == 0,
@@ -345,27 +343,29 @@ namespace DSPQualitySystem.OfflineTests
             Assert(!QualityMath.SplitterRuleMatches(rules[2], 1002, stackedPoints),
                 "a 4-piece stack with 1 point per item must not match a >= 4 rule");
             int count = QualityMath.PlanSplitterRoute(1002, stackedPoints, rules, belts, outputs, candidates);
-            Assert(count == 3, "stacked low quality cargo cannot enter the reserved port");
-            Assert(candidates[0] == 0 && candidates[1] == 1 && candidates[2] == 3,
+            Assert(count == 0, "stacked low quality cargo cannot enter the reserved port");
+            int[] fallback = new int[4];
+            int fallbackCount = QualityMath.PlanSplitterFallback(rules, belts, outputs, fallback);
+            Assert(fallbackCount == 3 && fallback[0] == 0 && fallback[1] == 1 && fallback[2] == 3,
                 "stacked low quality cargo falls back to the rule-less ports");
 
             // Two 4-point items stacked with 8 total points still show 4 points per item.
             int goodPoints = QualityMath.PerItemPoints(8, 2);
             Assert(goodPoints == 4, "8 points over 2 items is 4 points per item");
             count = QualityMath.PlanSplitterRoute(1002, goodPoints, rules, belts, outputs, candidates);
-            Assert(count == 4 && candidates[0] == 2, "genuine quality cargo goes to the reserved port first");
+            Assert(count == 1 && candidates[0] == 2, "genuine quality cargo goes to the reserved port first");
 
             // A single item with 8 points passes even the strictest rule.
             count = QualityMath.PlanSplitterRoute(1002, QualityMath.PerItemPoints(8, 1), rules, belts,
                 outputs, candidates);
-            Assert(count == 4 && candidates[0] == 2, "a single high quality item is routed to the rule port");
+            Assert(count == 1 && candidates[0] == 2, "a single high quality item is routed to the rule port");
 
             // min 0 (item-only rule) keeps accepting everything of the item, whatever the stack.
             int[] itemOnly = new int[4];
             itemOnly[1] = QualityMath.PackSplitterRule(1002, 0);
             count = QualityMath.PlanSplitterRoute(1002, QualityMath.PerItemPoints(2, 2), itemOnly, belts,
                 outputs, candidates);
-            Assert(count == 4 && candidates[0] == 1, "item-only rule accepts a low quality stack");
+            Assert(count == 1 && candidates[0] == 1, "item-only rule accepts a low quality stack");
         }
 
         private static void CheckSorterCargoPoints()

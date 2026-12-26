@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
@@ -64,6 +65,22 @@ namespace DSPQualitySystem.Patches
         private static object _assemblerStationType;
         private static Type _storageCalcType;
         private static Type _ringStorageType;
+
+        // v0.22.0 (Q-H6): compiled open delegates. MethodInfo.Invoke + object[] allocates and boxes
+        // on EVERY ring position of EVERY assembler tick; these delegates are built once and call
+        // the same methods without reflection boxing.
+        private static Func<object> _managerInstanceFunc;
+        private static Func<object, object> _ringsFunc;
+        private static Func<object, int> _capacityFunc;
+        private static Func<object, int, object> _getPairFunc;
+        private static Func<object, int, StationStore[]> _getElevatorStorageFunc;
+        private static Func<object, bool> _isOneFullFunc;
+        private static Func<object, object> _ringStorageFunc;
+        private static Func<object, Dictionary<int, int[]>> _storageItemFunc;
+        private static Func<object, object> _pairElevatorFunc;
+        private static Func<object, object> _pairStationFunc;
+        private static Func<object, object> _pairTypeFunc;
+        private static Func<object, int, object> _getRingDataFunc;
 
         private static long _moves;
         private static long _points;
@@ -321,7 +338,115 @@ namespace DSPQualitySystem.Patches
                 return false;
             }
 
+            if (!BuildDelegates())
+            {
+                Disable("OrbitalRing hot-path delegates could not be compiled");
+                return false;
+            }
+
             return true;
+        }
+
+        /// <summary>
+        /// v0.22.0 (Q-H6): compile every hot reflection handle into an open delegate once.
+        /// </summary>
+        private static bool BuildDelegates()
+        {
+            try
+            {
+                _managerInstanceFunc = CompileStaticProperty<object>(_managerInstance);
+                _ringsFunc = CompileMemberGetter(_ringsProperty);
+                _capacityFunc = CompileInstanceMethodInt(_capacityProperty.GetGetMethod());
+                _getPairFunc = CompileInstanceMethodObjectInt(_getPair);
+                _getElevatorStorageFunc = CompileElevatorStorage(_getElevatorStorage);
+                _isOneFullFunc = CompileInstanceMethodBool(_isOneFull);
+                _ringStorageFunc = CompileMemberGetter(_ringStorageField);
+                _storageItemFunc = CompileStorageItem(_storageItemField);
+                _pairElevatorFunc = CompileMemberGetter(_pairElevatorField);
+                _pairStationFunc = CompileMemberGetter(_pairStationField);
+                _pairTypeFunc = CompileMemberGetter(_pairTypeField);
+                _getRingDataFunc = CompileInstanceMethodObjectInt(_getRingData);
+                return _managerInstanceFunc != null && _ringsFunc != null && _capacityFunc != null
+                    && _getPairFunc != null && _getElevatorStorageFunc != null && _isOneFullFunc != null
+                    && _ringStorageFunc != null && _storageItemFunc != null
+                    && _pairElevatorFunc != null && _pairStationFunc != null && _pairTypeFunc != null
+                    && _getRingDataFunc != null;
+            }
+            catch (Exception e)
+            {
+                QualityEnv.WarnOnce("orbitalring.delegates", e);
+                return false;
+            }
+        }
+
+        private static Func<object> CompileStaticProperty<T>(PropertyInfo property)
+        {
+            if (property == null) return null;
+            Expression access = Expression.Property(null, property);
+            if (access.Type != typeof(T))
+            {
+                access = Expression.Convert(access, typeof(T));
+            }
+            return Expression.Lambda<Func<object>>(Expression.Convert(access, typeof(object))).Compile();
+        }
+
+        private static Func<object, object> CompileMemberGetter(MemberInfo member)
+        {
+            if (member == null) return null;
+            ParameterExpression obj = Expression.Parameter(typeof(object), "o");
+            Expression instance = Expression.Convert(obj, member.DeclaringType);
+            Expression access = member is PropertyInfo
+                ? Expression.Property(instance, (PropertyInfo)member)
+                : Expression.Field(instance, (FieldInfo)member);
+            return Expression.Lambda<Func<object, object>>(
+                Expression.Convert(access, typeof(object)), obj).Compile();
+        }
+
+        private static Func<object, int> CompileInstanceMethodInt(MethodInfo method)
+        {
+            if (method == null) return null;
+            ParameterExpression obj = Expression.Parameter(typeof(object), "o");
+            Expression call = Expression.Call(Expression.Convert(obj, method.DeclaringType), method);
+            return Expression.Lambda<Func<object, int>>(
+                Expression.Convert(call, typeof(int)), obj).Compile();
+        }
+
+        private static Func<object, bool> CompileInstanceMethodBool(MethodInfo method)
+        {
+            if (method == null) return null;
+            ParameterExpression obj = Expression.Parameter(typeof(object), "o");
+            Expression call = Expression.Call(Expression.Convert(obj, method.DeclaringType), method);
+            return Expression.Lambda<Func<object, bool>>(
+                Expression.Convert(call, typeof(bool)), obj).Compile();
+        }
+
+        private static Func<object, int, object> CompileInstanceMethodObjectInt(MethodInfo method)
+        {
+            if (method == null) return null;
+            ParameterExpression obj = Expression.Parameter(typeof(object), "o");
+            ParameterExpression arg = Expression.Parameter(typeof(int), "a");
+            Expression call = Expression.Call(Expression.Convert(obj, method.DeclaringType), method, arg);
+            return Expression.Lambda<Func<object, int, object>>(
+                Expression.Convert(call, typeof(object)), obj, arg).Compile();
+        }
+
+        private static Func<object, int, StationStore[]> CompileElevatorStorage(MethodInfo method)
+        {
+            if (method == null) return null;
+            ParameterExpression obj = Expression.Parameter(typeof(object), "o");
+            ParameterExpression arg = Expression.Parameter(typeof(int), "a");
+            Expression call = Expression.Call(Expression.Convert(obj, method.DeclaringType), method, arg);
+            return Expression.Lambda<Func<object, int, StationStore[]>>(
+                Expression.Convert(call, typeof(StationStore[])), obj, arg).Compile();
+        }
+
+        private static Func<object, Dictionary<int, int[]>> CompileStorageItem(FieldInfo field)
+        {
+            if (field == null) return null;
+            ParameterExpression obj = Expression.Parameter(typeof(object), "o");
+            Expression access = Expression.Field(Expression.Convert(obj, field.DeclaringType), field);
+            return Expression.Lambda<Func<object, Dictionary<int, int[]>>>(
+                Expression.Convert(access, typeof(Dictionary<int, int[]>)), obj).Compile();
         }
 
         private static MethodInfo FindStatic(string typeName, string methodName, Type[] parameters)
@@ -448,7 +573,7 @@ namespace DSPQualitySystem.Patches
                 {
                     return;
                 }
-                System.Collections.IList rings = _ringsProperty.GetValue(ringDataObject) as System.Collections.IList;
+                System.Collections.IList rings = _ringsFunc(ringDataObject) as System.Collections.IList;
                 if (rings == null || rings.Count == 0)
                 {
                     return;
@@ -482,25 +607,25 @@ namespace DSPQualitySystem.Patches
 
         private static void CollectShared(object ring, int assemblerId, int[] products, List<Entry> entries)
         {
-            if (!(bool)_isOneFull.Invoke(ring, null))
+            if (!_isOneFullFunc(ring))
             {
                 return;
             }
-            object ringStorage = _ringStorageField.GetValue(ring);
+            object ringStorage = _ringStorageFunc(ring);
             if (ringStorage == null)
             {
                 return;
             }
-            Dictionary<int, int[]> storageItem = _storageItemField.GetValue(ringStorage) as Dictionary<int, int[]>;
+            Dictionary<int, int[]> storageItem = _storageItemFunc(ringStorage);
             if (storageItem == null)
             {
                 return;
             }
 
-            int capacity = (int)_capacityProperty.GetValue(ring, null);
+            int capacity = _capacityFunc(ring);
             for (int position = 0; position < capacity; position++)
             {
-                object pair = _getPair.Invoke(ring, new object[] { position });
+                object pair = _getPairFunc(ring, position);
                 if (pair == null)
                 {
                     continue;
@@ -518,7 +643,18 @@ namespace DSPQualitySystem.Patches
                     {
                         continue;
                     }
-                    if (storageItem.TryGetValue(itemId, out array) && array != null && array.Length >= 2)
+                    int[] found = null;
+                    // v0.22.0 (Q-H6): OrbitalRing writes its storageItem dictionary under
+                    // lock(storageItem); reading it without the same lock could throw.
+                    lock (storageItem)
+                    {
+                        if (!storageItem.TryGetValue(itemId, out found))
+                        {
+                            found = null;
+                        }
+                    }
+                    array = found;
+                    if (array != null && array.Length >= 2)
                     {
                         entries.Add(new Entry
                         {
@@ -548,10 +684,10 @@ namespace DSPQualitySystem.Patches
 
         private static void CollectElevator(object ring, int assemblerId, int[] products, List<Entry> entries)
         {
-            int capacity = (int)_capacityProperty.GetValue(ring, null);
+            int capacity = _capacityFunc(ring);
             for (int position = 0; position < capacity; position++)
             {
-                object pair = _getPair.Invoke(ring, new object[] { position });
+                object pair = _getPairFunc(ring, position);
                 if (pair == null)
                 {
                     continue;
@@ -560,13 +696,14 @@ namespace DSPQualitySystem.Patches
                 {
                     continue;
                 }
-                int elevatorId = (int)_pairElevatorField.GetValue(pair);
+                object elevatorIdValue = _pairElevatorFunc(pair);
+                int elevatorId = elevatorIdValue is int ? (int)elevatorIdValue : -1;
                 if (elevatorId == -1)
                 {
                     continue;
                 }
 
-                StationStore[] storage = _getElevatorStorage.Invoke(ring, new object[] { position }) as StationStore[];
+                StationStore[] storage = _getElevatorStorageFunc(ring, position);
                 if (storage == null)
                 {
                     continue;
@@ -591,23 +728,23 @@ namespace DSPQualitySystem.Patches
 
         private static bool IsAssemblerPair(object pair, int assemblerId)
         {
-            object stationId = _pairStationField.GetValue(pair);
+            object stationId = _pairStationFunc(pair);
             if (!(stationId is int) || (int)stationId != assemblerId)
             {
                 return false;
             }
-            object type = _pairTypeField.GetValue(pair);
+            object type = _pairTypeFunc(pair);
             return type != null && type.Equals(_assemblerStationType);
         }
 
         private static object GetRingData(int planetId)
         {
-            object manager = _managerInstance.GetValue(null, null);
+            object manager = _managerInstanceFunc();
             if (manager == null)
             {
                 return null;
             }
-            return _getRingData.Invoke(manager, new object[] { planetId });
+            return _getRingDataFunc(manager, planetId);
         }
 
         private static void End(ref AssemblerComponent assembler)
@@ -751,10 +888,14 @@ namespace DSPQualitySystem.Patches
                 if (entry.Dict != null)
                 {
                     int[] array;
-                    if (entry.Dict.TryGetValue(entry.ItemId, out array) && array != null && array.Length >= 2)
+                    // v0.22.0 (Q-H6): same lock OrbitalRing uses for its storageItem dictionary.
+                    lock (entry.Dict)
                     {
-                        entry.SharedArray = array;
-                        return array[0];
+                        if (entry.Dict.TryGetValue(entry.ItemId, out array) && array != null && array.Length >= 2)
+                        {
+                            entry.SharedArray = array;
+                            return array[0];
+                        }
                     }
                     return entry.SharedArray == null ? 0 : entry.SharedArray[0];
                 }
@@ -785,9 +926,19 @@ namespace DSPQualitySystem.Patches
                     {
                         return;
                     }
-                    long cap = (long)array[0] * QualityMath.IncPerItemMax;
-                    long total = (long)array[1] + points;
-                    array[1] = total > cap ? (int)cap : (int)total;
+                    lock (entry.Dict)
+                    {
+                        // Re-read under the lock: OrbitalRing may have replaced the array.
+                        int[] current;
+                        if (entry.Dict.TryGetValue(entry.ItemId, out current) && current != null
+                            && current.Length >= 2)
+                        {
+                            array = current;
+                        }
+                        long cap = (long)array[0] * QualityMath.IncPerItemMax;
+                        long total = (long)array[1] + points;
+                        array[1] = total > cap ? (int)cap : (int)total;
+                    }
                     return;
                 }
                 if (entry.Store != null && entry.StoreIndex >= 0 && entry.StoreIndex < entry.Store.Length)

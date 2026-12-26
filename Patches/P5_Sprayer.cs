@@ -107,13 +107,16 @@ namespace DSPQualitySystem.Patches
             {
                 FieldInfo entityField = typeof(SpraycoaterComponent).GetField("entityId",
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                FieldInfo abilityField = typeof(SpraycoaterComponent).GetField("incAbility",
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                 MethodInfo bonus = typeof(QualityData).GetMethod("SprayBonusPoints",
                     BindingFlags.Public | BindingFlags.Static, null,
-                    new[] { typeof(int), typeof(int) }, null);
-                if (entityField == null || bonus == null)
+                    new[] { typeof(int), typeof(int), typeof(int), typeof(CargoTraffic) }, null);
+                if (entityField == null || abilityField == null || bonus == null)
                 {
                     P5Common.WarnOnce("sprayer.transpiler",
-                        "reflection miss (entityId=" + (entityField != null) + ", bonus=" + (bonus != null) + ")");
+                        "reflection miss (entityId=" + (entityField != null) + ", incAbility="
+                        + (abilityField != null) + ", bonus=" + (bonus != null) + ")");
                     return list;
                 }
 
@@ -162,15 +165,21 @@ namespace DSPQualitySystem.Patches
                 if (candidates.Count == 1)
                 {
                     int at = candidates[0];
+                    // v0.22.0 (Q-C6): stack total + incAbility + entityId + CargoTraffic.
+                    // The stack is a native part of the text; it is inferred from
+                    // sprayedInc (which is itemCount * incAbility) inside the helper.
                     list.InsertRange(at, new[]
                     {
                         new CodeInstruction(OpCodes.Ldarg_0),
+                        new CodeInstruction(OpCodes.Ldfld, abilityField),
+                        new CodeInstruction(OpCodes.Ldarg_0),
                         new CodeInstruction(OpCodes.Ldfld, entityField),
+                        new CodeInstruction(OpCodes.Ldarg_1),
                         new CodeInstruction(OpCodes.Call, bonus)
                     });
                     inserted = 1;
                     P5Common.Info("[QSystem][sprayer] transpiler matched the byte-write site at instruction #"
-                        + at + " (inc = SprayBonusPoints(inc, entityId))");
+                        + at + " (inc = SprayBonusPoints(inc, incAbility, entityId, traffic))");
                 }
 
                 _sites = inserted;

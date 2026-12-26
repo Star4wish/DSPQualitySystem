@@ -63,11 +63,14 @@ namespace DSPQualitySystem.Patches
                     _reason = "harmony is null";
                     return;
                 }
+                // v0.22.0 (Q-M1): always register the patches and the Changed subscription. The
+                // old early return when the switch was false at startup meant a player could never
+                // turn badges on without restarting (the subscription did not exist either).
+                // Every handler checks ItemQualityBadgesEnabled on each call.
                 if (!QualityConfig.ItemQualityBadgesEnabled)
                 {
-                    _reason = "itemQualityBadges=false (or enabled=false)";
-                    Info("NOT ARMED: " + _reason + "; vanilla item icons");
-                    return;
+                    Info("startup switch itemQualityBadges=false: patches stay registered but idle until"
+                        + " the option is turned on");
                 }
 
                 MethodInfo content = FindNoArg(typeof(UIStorageGrid), "OnStorageContentChanged");
@@ -239,6 +242,42 @@ namespace DSPQualitySystem.Patches
                 if (QualityConfig.ItemQualityBadges != null)
                 {
                     QualityConfig.ItemQualityBadges.Changed -= OnSettingChanged;
+                }
+                // v0.22.0 (Q-M1): actually destroy the badge objects, not just unsubscribe. The
+                // old Shutdown left every badge Text alive until its window was destroyed.
+                try
+                {
+                    var opened = UIStorageGrid.openedStorages;
+                    if (opened != null)
+                    {
+                        for (int i = 0; i < opened.Count; i++)
+                        {
+                            UIStorageGrid grid = opened[i];
+                            if (grid == null || grid.rectTrans == null) continue;
+                            QualityBadgeHost host = grid.rectTrans.gameObject.GetComponent<QualityBadgeHost>();
+                            if (host != null) host.DestroyAll();
+                        }
+                    }
+                }
+                catch (Exception)
+                {
+                }
+                try
+                {
+                    UIGame uiGame = UIRoot.instance == null ? null : UIRoot.instance.uiGame;
+                    if (uiGame != null && uiGame.handTip != null)
+                    {
+                        UIHandTip tip = uiGame.handTip;
+                        RectTransform parent = tip.icon != null ? tip.icon.rectTransform : tip.rtrans;
+                        if (parent != null)
+                        {
+                            QualityHandBadgeHost hand = parent.GetComponent<QualityHandBadgeHost>();
+                            if (hand != null) hand.DestroyAll();
+                        }
+                    }
+                }
+                catch (Exception)
+                {
                 }
                 _armed = false;
             }
@@ -551,6 +590,18 @@ namespace DSPQualitySystem.Patches
             }
         }
 
+        /// <summary>v0.22.0 (Q-M1): teardown - destroy the badge objects and this component.</summary>
+        internal void DestroyAll()
+        {
+            for (int i = 0; i < _badges.Length; i++)
+            {
+                Text badge = _badges[i];
+                if (badge != null) Destroy(badge.gameObject);
+            }
+            _badges = new Text[0];
+            Destroy(this);
+        }
+
         private Text CreateBadge(UIStorageGrid grid, int index, int cols)
         {
             Text badge = null;
@@ -679,6 +730,17 @@ namespace DSPQualitySystem.Patches
             {
                 _badge.gameObject.SetActive(false);
             }
+        }
+
+        /// <summary>v0.22.0 (Q-M1): teardown - destroy the hand badge object and this component.</summary>
+        internal void DestroyAll()
+        {
+            if (_badge != null)
+            {
+                Destroy(_badge.gameObject);
+                _badge = null;
+            }
+            Destroy(this);
         }
 
         private Text CreateBadge(UIHandTip tip)

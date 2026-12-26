@@ -24,6 +24,11 @@ namespace DSPQualitySystem.Diag
         /// <summary>Called from the PickFrom prefix for every assembler product handed out.</summary>
         public static void RecordPick(int entityId, int itemId, int inc)
         {
+            // v0.22.0 (Q-M1): probe counters are release-quiet (DSPQS_DEV=1 only).
+            if (!QualityConfig.DevMode)
+            {
+                return;
+            }
             int index = _pickCursor;
             _pickEntity[index] = entityId;
             _pickItem[index] = itemId;
@@ -35,6 +40,10 @@ namespace DSPQualitySystem.Diag
         /// <summary>M2: one CreatePrebuilds batch captured N prebuild quality entries.</summary>
         public static void RecordBuildBatch(int bound)
         {
+            if (!QualityConfig.DevMode)
+            {
+                return;
+            }
             _buildBoundTotal += bound;
             if (QualityConfig.DebugProbes == null || !QualityConfig.DebugProbes.Value)
             {

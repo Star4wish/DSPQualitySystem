@@ -15,23 +15,53 @@ namespace DSPQualitySystem
     {
         public const int CurveMaxPoints = 10;
 
+        /// <summary>Classic exponential-ish curve shipped up to v0.21.0.</summary>
         private static readonly double[] CurveBonusPercent =
         {
             0.0, 2.5, 5.0, 7.5, 10.0, 15.0, 20.0, 30.0, 40.0, 60.0, 100.0
         };
 
-        /// <summary>v0.11.2: cumulative bonus percent for a building level under the default curve.</summary>
+        /// <summary>
+        /// v0.22.0 (§3.3b) smooth curve: 0/5/10/15/22/30/40/52/65/80/100 %. The early/mid game
+        /// (1-6 points) is stronger than the classic curve while the last step still dominates.
+        /// </summary>
+        private static readonly double[] SmoothBonusPercent =
+        {
+            0.0, 5.0, 10.0, 15.0, 22.0, 30.0, 40.0, 52.0, 65.0, 80.0, 100.0
+        };
+
+        /// <summary>
+        /// Selected curve. QualityConfig.Init sets this from the qualityCurve option (default
+        /// "smooth"); the default here matches that shipped default so an early call (or an
+        /// offline test that does not link QualityConfig) gets the same numbers.
+        /// </summary>
+        public static bool UseSmoothCurve = true;
+
+        /// <summary>v0.11.2: cumulative bonus percent for a building level under the active curve.</summary>
         public static double SpeedBonusFrom(int points)
+        {
+            return SpeedBonusFrom(points, UseSmoothCurve);
+        }
+
+        /// <summary>v0.22.0: explicit curve selection (true = smooth, false = classic).</summary>
+        public static double SpeedBonusFrom(int points, bool smooth)
         {
             if (points <= 0)
             {
                 return 0.0;
             }
+            double[] table = smooth ? SmoothBonusPercent : CurveBonusPercent;
             if (points >= CurveMaxPoints)
             {
-                return CurveBonusPercent[CurveMaxPoints];
+                return table[CurveMaxPoints];
             }
-            return CurveBonusPercent[points];
+            return table[points];
+        }
+
+        /// <summary>v0.22.0: a copy of the active percent table, for diagnostics and tests.</summary>
+        public static double[] BonusCurveTable(bool smooth)
+        {
+            return (double[])(smooth ? SmoothBonusPercent : CurveBonusPercent).Clone();
         }
 
         /// <summary>

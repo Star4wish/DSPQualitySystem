@@ -15,6 +15,7 @@ namespace DSPQualitySystem.OfflineTests
 
         private static void CheckBonusFactorCurve()
         {
+            QualityMath.UseSmoothCurve = false;
             // Enabled + shared curve: factor comes from QualityMath.Curves.CurveBonusPercent.
             AssertNear(QualityMath.FeatureFactorFrom(0, true, true, 2f, 50f), 1.00f, 0.0001f,
                 "0 points must stay vanilla");
@@ -65,6 +66,7 @@ namespace DSPQualitySystem.OfflineTests
 
         private static void CheckBonusFeatureMatrix()
         {
+            QualityMath.UseSmoothCurve = false;
             // All four "facility speed" features share FeatureFactorFrom; this matrix pins the contract
             // that the four config switches map to the same curve and that a disabled switch is exact
             // vanilla (no "multiply by 1" residual behaviour).
@@ -90,6 +92,7 @@ namespace DSPQualitySystem.OfflineTests
 
         private static void CheckSprayChance()
         {
+            QualityMath.UseSmoothCurve = false;
             AssertNear(QualityMath.SprayChancePercent(-1), 0f, 0.0001f, "negative points = 0% chance");
             AssertNear(QualityMath.SprayChancePercent(0), 0f, 0.0001f, "0 points = 0% chance");
             AssertNear(QualityMath.SprayChancePercent(1), 2.5f, 0.0001f, "1 point = 2.5% chance");
@@ -115,6 +118,7 @@ namespace DSPQualitySystem.OfflineTests
 
         private static void CheckSprayBonus()
         {
+            QualityMath.UseSmoothCurve = false;
             // Never lowers and never runs on nonsense inputs.
             Assert(QualityMath.SprayBonus(0, 10, _ => true, 10) == 0, "0 inc must stay 0");
             Assert(QualityMath.SprayBonus(-5, 10, _ => true, 10) == -5, "negative inc must be untouched");
@@ -162,6 +166,7 @@ namespace DSPQualitySystem.OfflineTests
 
         private static void CheckSprayBonusEvents()
         {
+            QualityMath.UseSmoothCurve = false;
             // Deterministic 15% sequence: exactly 15 of 100 spray events win at 5 points.
             int wins = 0;
             int hits = 0;

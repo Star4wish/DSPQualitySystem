@@ -22,7 +22,7 @@ namespace DSPQualitySystem.Patches
                 }
                 else if (objId < 0)
                 {
-                    QualityData.ClearPrebuild(-objId);
+                    QualityData.ClearPrebuild(__instance.planetId, -objId);
                 }
             }
             catch (Exception e)

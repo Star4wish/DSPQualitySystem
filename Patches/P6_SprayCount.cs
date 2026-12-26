@@ -53,8 +53,20 @@ namespace DSPQualitySystem.Patches
         internal const int SprayItemMk2 = 1142;
         internal const int SprayItemMk3 = 1143;
 
-        /// <summary>Spray times granted by one spray item after this patch.</summary>
-        internal const int TargetSprayTimes = 1;
+        /// <summary>
+        /// v0.22.0 (§3.3a): spray uses granted by one item, from the configured preset
+        /// (vanilla 12/24/60, balanced 4/8/16 default, hardcore 1/1/1).
+        /// </summary>
+        internal static int TargetSprayTimesFor(int itemId)
+        {
+            return QualitySprayPreset.UsesOf(QualityConfig.SprayUsesPresetNormalized, itemId);
+        }
+
+        /// <summary>All three target values in Mk.I/II/III order.</summary>
+        internal static int[] TargetSprayTimes()
+        {
+            return QualitySprayPreset.UsesTable(QualityConfig.SprayUsesPresetNormalized);
+        }
 
         private static readonly int[] SprayItemIds = { SprayItemMk1, SprayItemMk2, SprayItemMk3 };
 
@@ -169,8 +181,11 @@ namespace DSPQualitySystem.Patches
                     BindingFlags.NonPublic | BindingFlags.Static);
                 if (check != null && guardPrefix != null && guardPostfix != null)
                 {
+                    MethodInfo guardFinalizer = typeof(P6_SprayCount).GetMethod("CheckProtoFinalizer",
+                        BindingFlags.NonPublic | BindingFlags.Static);
                     harmony.Patch(check, prefix: new HarmonyMethod(guardPrefix),
-                        postfix: new HarmonyMethod(guardPostfix));
+                        postfix: new HarmonyMethod(guardPostfix),
+                        finalizer: new HarmonyMethod(guardFinalizer));
                     _guardHooked = true;
                 }
                 else
@@ -184,7 +199,10 @@ namespace DSPQualitySystem.Patches
                 int already = ApplyLoadedProtos();
                 _armed = true;
 
-                P5Common.Info("[QSystem][spraycount] armed: Mk.I/II/III = " + TargetSprayTimes
+                int[] targets = TargetSprayTimes();
+                P5Common.Info("[QSystem][spraycount] armed: preset="
+                    + QualityConfig.SprayUsesPresetNormalized + " Mk.I/II/III = "
+                    + targets[0] + "/" + targets[1] + "/" + targets[2]
                     + " spray per item (preload hook=" + _preloadHooked + ", legacy import hook="
                     + _importHooked + ", signature guard=" + _guardHooked + ", patched now=" + already + ")");
             }
@@ -220,15 +238,17 @@ namespace DSPQualitySystem.Patches
                     return;
                 }
                 int current = __instance.HpMax;
-                if (!VanillaSprayTimes.ContainsKey(itemId) && current > TargetSprayTimes)
+                if (!VanillaSprayTimes.ContainsKey(itemId) && current > 0)
                 {
+                    // Capture the vanilla value BEFORE the first write (12/24/60).
                     VanillaSprayTimes[itemId] = current;
                 }
+                int target = TargetSprayTimesFor(itemId);
                 SeenProtos[itemId] = __instance;
-                __instance.HpMax = TargetSprayTimes;
+                __instance.HpMax = target;
                 _protosSeen++;
                 P5Common.Debug(ref _logged, "[QSystem][spraycount] item " + itemId + " spray times "
-                    + current + " -> " + TargetSprayTimes);
+                    + current + " -> " + target);
             }
             catch (Exception e)
             {
@@ -261,34 +281,45 @@ namespace DSPQualitySystem.Patches
                 {
                     return;
                 }
-                int sprayTimes = instance.incSprayTimes;
-                if (sprayTimes <= TargetSprayTimes)
+                int target = TargetSprayTimesFor(itemId);
+                if (target <= 0)
                 {
-                    // Already written by the patched game (1 spray per item); nothing to convert.
                     return;
                 }
-                int legacyUses = VanillaOf(itemId);
-                if (legacyUses <= TargetSprayTimes)
+                // v0.22.0 (§3.3a): convert BOTH directions. A save written by the old 1/1/1 build
+                // (incSprayTimes == 1) loaded under balanced (4/8/16) used to be skipped because the
+                // old code only handled sprayTimes > target, so every tank was suddenly worth 4-16x
+                // less. The unit conversion is items = ceil(uses / oldUses) then uses = items * target.
+                int oldUses = instance.incSprayTimes;
+                if (oldUses <= 0)
+                {
+                    oldUses = VanillaOf(itemId);
+                }
+                if (oldUses <= 0 || oldUses == target)
                 {
                     return;
                 }
                 int oldCount = instance.incCount;
-                // Same ceiling as RecyclerMath.LegacyUsesToItems: a partially used catalyst must not
-                // vanish, and the tank may never hold more items than its capacity.
-                int items = oldCount <= 0 ? 0 : (oldCount + legacyUses - 1) / legacyUses;
+                // A partially used catalyst must not vanish.
+                int items = oldCount <= 0 ? 0 : (oldCount + oldUses - 1) / oldUses;
+                long converted = (long)items * target;
                 int capacity = instance.incCapacity;
-                if (capacity > 0 && items > capacity)
+                if (capacity > 0 && converted > capacity)
                 {
-                    items = capacity;
+                    converted = capacity;
+                }
+                if (converted > int.MaxValue)
+                {
+                    converted = int.MaxValue;
                 }
                 int oldExtra = instance.extraIncCount;
-                instance.incCount = items < 0 ? 0 : items;
-                instance.incSprayTimes = TargetSprayTimes;
-                instance.extraIncCount = oldExtra <= 0 ? 0 : oldExtra / legacyUses;
+                instance.incCount = converted < 0 ? 0 : (int)converted;
+                instance.incSprayTimes = target;
+                instance.extraIncCount = oldExtra <= 0 ? 0 : (int)((long)oldExtra * target / oldUses);
                 _legacyMigrations++;
-                P5Common.Info("[QSystem][spraycount] legacy coater (entity " + instance.entityId
-                    + ", item " + itemId + "): " + oldCount + " vanilla spray times ("
-                    + legacyUses + "/item) -> " + instance.incCount + " items");
+                P5Common.Info("[QSystem][spraycount] coater (entity " + instance.entityId
+                    + ", item " + itemId + "): " + oldCount + " uses at " + oldUses
+                    + "/item -> " + instance.incCount + " uses at " + target + "/item");
             }
             catch (Exception e)
             {
@@ -307,7 +338,7 @@ namespace DSPQualitySystem.Patches
             {
                 return value;
             }
-            return TargetSprayTimes;
+            return TargetSprayTimesFor(itemId);
         }
 
         /// <summary>Temporarily put the vanilla spray times back so the vanilla proto hash still matches.</summary>
@@ -340,6 +371,18 @@ namespace DSPQualitySystem.Patches
             catch (Exception e)
             {
                 P5Common.WarnOnce("spraycount.guard.restore", e.ToString());
+            }
+        }
+
+        /// <summary>v0.22.0 (Q-H6): restore the configured HpMax even if CheckProto throws.</summary>
+        private static void CheckProtoFinalizer()
+        {
+            try
+            {
+                ApplyItemTargets();
+            }
+            catch (Exception)
+            {
             }
         }
 
@@ -391,13 +434,14 @@ namespace DSPQualitySystem.Patches
                     continue;
                 }
                 SeenProtos[itemId] = proto;
-                if (!VanillaSprayTimes.ContainsKey(itemId) && proto.HpMax > TargetSprayTimes)
+                if (!VanillaSprayTimes.ContainsKey(itemId) && proto.HpMax > 0)
                 {
                     VanillaSprayTimes[itemId] = proto.HpMax;
                 }
-                if (proto.HpMax != TargetSprayTimes)
+                int target = TargetSprayTimesFor(itemId);
+                if (proto.HpMax != target)
                 {
-                    proto.HpMax = TargetSprayTimes;
+                    proto.HpMax = target;
                     changed++;
                 }
             }
@@ -409,9 +453,10 @@ namespace DSPQualitySystem.Patches
             foreach (int itemId in SprayItemIds)
             {
                 ItemProto proto = ProtoOf(itemId);
-                if (proto != null && proto.HpMax != TargetSprayTimes)
+                int target = TargetSprayTimesFor(itemId);
+                if (proto != null && proto.HpMax != target)
                 {
-                    proto.HpMax = TargetSprayTimes;
+                    proto.HpMax = target;
                 }
             }
         }
@@ -429,7 +474,9 @@ namespace DSPQualitySystem.Patches
                     return "spray count NOT ARMED (vanilla 12/24/60, reason: "
                         + (_reason ?? "not applied yet") + ")";
                 }
-                return "spray count armed (Mk.I/II/III = " + TargetSprayTimes
+                int[] targets = TargetSprayTimes();
+                return "spray count armed (preset=" + QualityConfig.SprayUsesPresetNormalized
+                    + " Mk.I/II/III = " + targets[0] + "/" + targets[1] + "/" + targets[2]
                     + " spray per item, protos patched=" + _protosSeen
                     + ", legacy coater migrations=" + _legacyMigrations
                     + ", proto signature guard=" + (_guardHooked ? "on/" + _guardRuns + " checks" : "off")

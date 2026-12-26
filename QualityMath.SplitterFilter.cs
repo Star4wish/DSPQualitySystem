@@ -347,29 +347,11 @@ namespace DSPQualitySystem
                 candidates[j + 1] = key;
             }
 
-            // Group 2: rule-less output ports in vanilla output order (output0..3).
-            for (int slot = 0; slot < SplitterPortCount; slot++)
-            {
-                int belt = outputBelts[slot];
-                if (belt == 0)
-                {
-                    continue;
-                }
-
-                int port = PortOfBelt(portBelts, belt, portLimit);
-                if (port < 0)
-                {
-                    continue;
-                }
-
-                if (portRules[port] != SplitterRuleNone)
-                {
-                    continue;
-                }
-
-                candidates[count++] = port;
-            }
-
+            // v0.22.0 (Q-H4): ONLY rule ports are returned here. The old code appended every
+            // rule-less output port as Group 2, so the caller's "rule claims this cargo" branch
+            // spilled quality cargo into a plain belt whenever all rule ports were backed up.
+            // Plain ports are handled exclusively by PlanSplitterFallback, which the caller only
+            // calls when NO rule claims the cargo. Rule-claimed cargo must wait instead.
             return count;
         }
 
@@ -606,7 +588,9 @@ namespace DSPQualitySystem
                 }
 
                 i += 250 - buffer[i];
-                if (i + 4 >= buffer.Length)
+                // v0.22.0 (Q-C4): a 255 "jump back" byte lands at -5; a marker near the end of the
+                // buffer can also overshoot. Never decode outside the array.
+                if (i < 0 || i + 4 >= buffer.Length)
                 {
                     break;
                 }
@@ -618,7 +602,10 @@ namespace DSPQualitySystem
                 cargoIds[count] = cargoId;
                 markerIndexes[count] = i;
                 count++;
-                i++;
+                // v0.22.0 (Q-C4): a cargo marker is 6 bytes (marker + 4 id bytes + one step); the
+                // old i++ re-decoded the same marker over and over and filled all 8 output slots
+                // with one low-quality cargo, hiding the good cargo behind it.
+                i += 6;
             }
 
             return count;

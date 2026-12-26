@@ -45,7 +45,23 @@ namespace DSPQualitySystem.Patches
                     return;
                 }
                 StorageComponent.GRID grid = package.grids[best];
-                if (!QualityMath.ShouldSwapHand(__instance.inhandItemInc, count, grid.inc, grid.count))
+                // v0.22.0 (§3.3d): swap direction follows the mode.
+                bool swap;
+                if (_mode == ConsumeMode.High)
+                {
+                    swap = QualityMath.ShouldSwapHand(__instance.inhandItemInc, count, grid.inc, grid.count);
+                }
+                else if (_mode == ConsumeMode.Low)
+                {
+                    swap = QualityMath.ShouldSwapHandToLower(__instance.inhandItemInc, count, grid.inc,
+                        grid.count);
+                }
+                else
+                {
+                    // ZeroOnly: only pull a 0-point stack out when the held stack carries points.
+                    swap = __instance.inhandItemInc > 0 && grid.inc <= 0;
+                }
+                if (!swap)
                 {
                     return;
                 }
@@ -113,6 +129,13 @@ namespace DSPQualitySystem.Patches
             {
                 return true;
             }
+            // v0.22.0 (Q-C5): this hook rewrites the storage contents. Only the player inventory is
+            // ours to reorder; a chest, a battlefield base or any machine storage must keep the
+            // vanilla tail order (the old check-less code hijacked those during a consume window).
+            if (!__instance.isPlayerInventory)
+            {
+                return true;
+            }
             // v0.18.0 (issue 4): while ConstructionModuleComponent.PlaceItems pays a white ghost
             // pre-build, vanilla asserts that one call covers the full remaining itemRequired stack.
             // Swapping in another grid or taking a partial stack here would break that assert, so the
@@ -146,49 +169,87 @@ namespace DSPQualitySystem.Patches
                     counts[i] = grids[i].count;
                     incs[i] = grids[i].inc;
                 }
-                int best = QualityMath.ChooseBestMatchGrid(itemIds, counts, incs, itemId);
-                if (best < 0)
+                // v0.22.0 (Q-C5): the old code took ONE grid and then set count = taken, so a
+                // multi-piece request (instant build of an isolated building, 4 items) consumed one
+                // item and still let the caller build N items. Accumulate the exact `need` count
+                // across the best grids first; if the backpack cannot cover the request, hand the
+                // whole thing back to vanilla (tail order) instead of partially consuming.
+                int need = count;
+                int available = 0;
+                for (int i = 0; i < size; i++)
                 {
+                    if (itemIds[i] != itemId || counts[i] <= 0)
+                    {
+                        continue;
+                    }
+                    if (_mode == ConsumeMode.ZeroOnly && incs[i] > 0)
+                    {
+                        continue;
+                    }
+                    available += counts[i];
+                }
+                if (available < need)
+                {
+                    // ZeroOnly is a hard gate: never fall back to vanilla tail order, which would
+                    // consume a quality stack. High/Low keep vanilla as the fallback.
+                    if (_mode == ConsumeMode.ZeroOnly)
+                    {
+                        count = 0;
+                        inc = 0;
+                        return false;
+                    }
                     return true;
                 }
-                int need = count;
-                int taken;
-                int takenInc;
-                if (grids[best].count > need)
-                {
-                    int gridCount = grids[best].count;
-                    int gridInc = grids[best].inc;
-                    takenInc = QualityMath.SplitInc(ref gridCount, ref gridInc, need);
-                    grids[best].count = gridCount;
-                    grids[best].inc = gridInc;
-                    taken = need;
-                }
-                else
-                {
-                    taken = grids[best].count;
-                    takenInc = grids[best].inc;
-                    grids[best].itemId = grids[best].filter;
-                    grids[best].count = 0;
-                    grids[best].inc = 0;
-                    if (grids[best].filter == 0)
-                    {
-                        grids[best].stackSize = 0;
-                    }
-                }
+
+                int[] takeCounts = new int[size];
+                int[] takeIncs = new int[size];
+                int modeCode = _mode == ConsumeMode.High ? 0 : _mode == ConsumeMode.Low ? 1 : 2;
+                int taken = QualityMath.TakeBestGrids(itemIds, counts, incs, itemId, need, modeCode,
+                    takeCounts, takeIncs);
                 if (taken <= 0)
                 {
+                    if (_mode == ConsumeMode.ZeroOnly)
+                    {
+                        count = 0;
+                        inc = 0;
+                        return false;
+                    }
                     return true;
                 }
+                int takenInc = 0;
+                int lastGrid = -1;
+                for (int i = 0; i < size; i++)
+                {
+                    if (takeCounts[i] <= 0)
+                    {
+                        continue;
+                    }
+                    grids[i].count = counts[i];
+                    grids[i].inc = incs[i];
+                    if (grids[i].count <= 0)
+                    {
+                        grids[i].itemId = grids[i].filter;
+                        grids[i].inc = 0;
+                        if (grids[i].filter == 0)
+                        {
+                            grids[i].stackSize = 0;
+                        }
+                    }
+                    takenInc += takeIncs[i];
+                    lastGrid = i;
+                }
+                // `available >= need` plus TakeBestGrids guarantees the full count here; never
+                // fall back to vanilla after mutating the grids.
                 count = taken;
                 inc = takenInc;
                 __instance.lastFullItem = -1;
                 __instance.NotifyStorageChange();
                 int per100 = PerHundredths(takenInc, taken);
-                Note(itemId, per100, SourceBackpack, best);
+                Note(itemId, per100, SourceBackpack, lastGrid);
                 _bestGridPicks++;
                 LogDebug("[QSystem][consume] pick item=" + itemId
                     + " planet=" + QualityEnv.CurrentPlanetId
-                    + " -> grid=" + best + " " + FormatPer100(per100) + "x" + taken
+                    + " -> grids=" + lastGrid + " " + FormatPer100(per100) + "x" + taken
                     + " reason=highest");
                 return false;
             }
@@ -224,7 +285,16 @@ namespace DSPQualitySystem.Patches
                 counts[i] = grids[i].count;
                 incs[i] = grids[i].inc;
             }
-            return QualityMath.ChooseBestMatchGrid(itemIds, counts, incs, itemId);
+            // v0.22.0 (§3.3d): mode-aware hand-to-backpack swap target.
+            if (_mode == ConsumeMode.High)
+            {
+                return QualityMath.ChooseBestMatchGrid(itemIds, counts, incs, itemId);
+            }
+            if (_mode == ConsumeMode.Low)
+            {
+                return QualityMath.ChooseLowestMatchGrid(itemIds, counts, incs, itemId);
+            }
+            return QualityMath.ChooseZeroMatchGrid(itemIds, counts, incs, itemId);
         }
 
         // ---------------- receipt ----------------
@@ -323,7 +393,7 @@ namespace DSPQualitySystem.Patches
         /// and backpack-built buildings (e.g. the 大型采矿机) stayed at 0 points.
         /// No blueprint settlement logic is involved: the marker path was removed in v0.15.0.
         /// </summary>
-        internal static void CapturePasteConsumed(PrebuildData prebuild, int prebuildId)
+        internal static void CapturePasteConsumed(PlanetFactory factory, PrebuildData prebuild, int prebuildId)
         {
             if (!_armed || !PreferEnabled || !InConsumeWindow)
             {
@@ -336,7 +406,12 @@ namespace DSPQualitySystem.Patches
                 {
                     return;
                 }
-                QualityData.SetPrebuildInc(prebuildId, perItem);
+                int planetId = factory != null ? factory.planetId : QualityEnv.CurrentPlanetId;
+                if (planetId < 0)
+                {
+                    return;
+                }
+                QualityData.SetPrebuildInc(planetId, prebuildId, perItem);
                 LogDebug("[QSystem][build] prebuild binds consumed item inc=" + perItem
                     + " item=" + prebuild.protoId
                     + " prebuild=" + prebuildId

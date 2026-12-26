@@ -47,9 +47,10 @@ namespace DSPQualitySystem.Patches
         /// <summary>Payments recorded since the previous NotifyPrebuildChange(…, 3).</summary>
         private static readonly List<Receipt> Pending = new List<Receipt>();
 
-        /// <summary>Accumulated points / items per prebuild (a base may pay a ghost over several frames).</summary>
-        private static readonly Dictionary<int, int> Points = new Dictionary<int, int>();
-        private static readonly Dictionary<int, int> Items = new Dictionary<int, int>();
+        /// <summary>Accumulated points / items per prebuild (a base may pay a ghost over several frames).
+        /// v0.22.0 (Q-C7): keyed by the per-planet composite key ((long)planetId << 32 | prebuildId).</summary>
+        private static readonly Dictionary<long, int> Points = new Dictionary<long, int>();
+        private static readonly Dictionary<long, int> Items = new Dictionary<long, int>();
 
         private static long _bound;
         private static long _payments;
@@ -105,6 +106,8 @@ namespace DSPQualitySystem.Patches
                     prefix: new HarmonyMethod(typeof(P1_DeferredPay).GetMethod("PlaceItems_Prefix",
                         BindingFlags.NonPublic | BindingFlags.Static)),
                     postfix: new HarmonyMethod(typeof(P1_DeferredPay).GetMethod("PlaceItems_Postfix",
+                        BindingFlags.NonPublic | BindingFlags.Static)),
+                    finalizer: new HarmonyMethod(typeof(P1_DeferredPay).GetMethod("PlaceItems_Finalizer",
                         BindingFlags.NonPublic | BindingFlags.Static)));
                 harmony.Patch(takeTail,
                     postfix: new HarmonyMethod(typeof(P1_DeferredPay).GetMethod("TakeTailItems_Postfix",
@@ -145,6 +148,20 @@ namespace DSPQualitySystem.Patches
             }
             _inPlaceItems = false;
             Pending.Clear();
+        }
+
+        /// <summary>v0.22.0 (Q-C7): an exception inside the vanilla PlaceItems body must not leave
+        /// the consume-priority layer permanently locked out of the backpack path.</summary>
+        private static void PlaceItems_Finalizer()
+        {
+            try
+            {
+                _inPlaceItems = false;
+                Pending.Clear();
+            }
+            catch (Exception)
+            {
+            }
         }
 
         /// <summary>
@@ -199,7 +216,8 @@ namespace DSPQualitySystem.Patches
                 {
                     return;
                 }
-                Accumulate(prebuildId, points, items);
+                int planetId = __instance.planetId;
+                Accumulate(planetId, prebuildId, points, items);
 
                 if (!IsFullyPaid(__instance, prebuildId))
                 {
@@ -216,18 +234,25 @@ namespace DSPQualitySystem.Patches
             }
         }
 
-        private static void Accumulate(int prebuildId, int points, int items)
+        private static void Accumulate(int planetId, int prebuildId, int points, int items)
         {
-            if (points <= 0)
+            // v0.22.0 (Q-C7): 0-point payments still count as items. The old early return on
+            // points <= 0 threw the item count away, so a ghost partly paid with 0-point items
+            // and then with a quality item got the wrong floor(points / items) average.
+            if (items <= 0)
             {
                 return;
             }
+            long key = QualityData.PrebuildKey(planetId, prebuildId);
             int oldPoints;
-            Points.TryGetValue(prebuildId, out oldPoints);
-            Points[prebuildId] = oldPoints + points;
+            Points.TryGetValue(key, out oldPoints);
+            if (points > 0)
+            {
+                Points[key] = oldPoints + points;
+            }
             int oldItems;
-            Items.TryGetValue(prebuildId, out oldItems);
-            Items[prebuildId] = oldItems + items;
+            Items.TryGetValue(key, out oldItems);
+            Items[key] = oldItems + items;
         }
 
         private static bool IsFullyPaid(PlanetFactory factory, int prebuildId)
@@ -243,35 +268,39 @@ namespace DSPQualitySystem.Patches
 
         private static void Bind(PlanetFactory factory, int prebuildId)
         {
+            int planetId = factory.planetId;
+            long key = QualityData.PrebuildKey(planetId, prebuildId);
             int points;
             int items;
-            Points.TryGetValue(prebuildId, out points);
-            Items.TryGetValue(prebuildId, out items);
-            Points.Remove(prebuildId);
-            Items.Remove(prebuildId);
+            Points.TryGetValue(key, out points);
+            Items.TryGetValue(key, out items);
+            Points.Remove(key);
+            Items.Remove(key);
 
             int perItem = QualityMath.DeferredPayPerItem(points, items);
             if (perItem <= 0)
             {
                 return;
             }
-            QualityData.SetPrebuildInc(prebuildId, perItem);
+            QualityData.SetPrebuildInc(planetId, prebuildId, perItem);
             P5Common.Debug(ref _logged, "[QSystem][deferred] prebuild=" + prebuildId + " paid points="
                 + points + " items=" + items + " perItem=" + perItem);
             P5Common.Effective(ref _bound, "deferred",
                 " (payments=" + _payments + " bound=" + _bound + ")");
         }
 
-        private static void RemovePrebuild_Postfix(int __0)
+        private static void RemovePrebuild_Postfix(PlanetFactory __instance, int __0)
         {
-            if (!_armed || __0 <= 0)
+            if (!_armed || __0 <= 0 || __instance == null)
             {
                 return;
             }
             try
             {
-                Points.Remove(__0);
-                Items.Remove(__0);
+                long key = QualityData.PrebuildKey(__instance.planetId, __0);
+                Points.Remove(key);
+                Items.Remove(key);
+                QualityData.ClearPrebuild(__instance.planetId, __0);
             }
             catch (Exception)
             {

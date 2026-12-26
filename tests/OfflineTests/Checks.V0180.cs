@@ -13,6 +13,7 @@ namespace DSPQualitySystem.OfflineTests
         /// </summary>
         private static void CheckUpgradeCurveChance()
         {
+            QualityMath.UseSmoothCurve = false;
             AssertNear(QualityMath.UpgradeCurveChance(0), 0f, 1e-4f, "curve chance: 0 points -> 0%");
             AssertNear(QualityMath.UpgradeCurveChance(-3), 0f, 1e-4f, "curve chance: negative points -> 0%");
             AssertNear(QualityMath.UpgradeCurveChance(1), 2.5f, 1e-4f, "curve chance: 1 point -> 2.5%");
@@ -53,6 +54,7 @@ namespace DSPQualitySystem.OfflineTests
         /// </summary>
         private static void CheckRollCycleLevelCurve()
         {
+            QualityMath.UseSmoothCurve = false;
             // 10 points: +2 without ever calling the random source.
             int rolls = 0;
             Func<float, bool> neverRolls = _ => { rolls++; return false; };

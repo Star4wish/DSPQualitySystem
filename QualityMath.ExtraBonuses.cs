@@ -68,5 +68,76 @@ namespace DSPQualitySystem
             }
             return sprayedInc + 1;
         }
+
+        /// <summary>
+        /// v0.22.0 (§1 dynamic product slots): sum every produced[] slot, whatever the length.
+        /// Extracted from P0_Assembler so the "6-product recipe" case is offline-testable.
+        /// </summary>
+        public static long ProducedTotal(int[] produced)
+        {
+            if (produced == null)
+            {
+                return 0;
+            }
+            long sum = 0;
+            for (int i = 0; i < produced.Length; i++)
+            {
+                if (produced[i] > 0)
+                {
+                    sum += produced[i];
+                }
+            }
+            return sum;
+        }
+
+        /// <summary>
+        /// v0.22.0 (Q-M1): clamp an int before a conv.u1 byte narrowing. The miner injects
+        /// level*count (max 10*4=40 today) and the sprayer injects stack*inc; a modded stack could
+        /// exceed 255, and conv.u1 would wrap it modulo 256 into a tiny inc.
+        /// </summary>
+        public static int ClampByte(int value)
+        {
+            if (value < 0)
+            {
+                return 0;
+            }
+            return value > 255 ? 255 : value;
+        }
+
+        /// <summary>
+        /// v0.22.0 (Q-C6): whole-stack spray bonus. <paramref name="sprayedInc"/> is the vanilla
+        /// stack total (itemCount * ability), <paramref name="stack"/> the number of items in that
+        /// cargo. One successful roll adds one point PER ITEM (+stack), capped at
+        /// min(stack * maxPerItem, 255) because the result is narrowed to a byte by the caller.
+        /// Points are never lowered.
+        /// </summary>
+        public static int SprayBonusStack(int sprayedInc, int stack, int points,
+            Func<float, bool> rollPercent, int maxPerItem)
+        {
+            if (sprayedInc <= 0 || stack <= 0 || maxPerItem <= 0)
+            {
+                return sprayedInc;
+            }
+            int maxTotal = stack * maxPerItem;
+            if (maxTotal > 255)
+            {
+                maxTotal = 255;
+            }
+            if (sprayedInc >= maxTotal)
+            {
+                return sprayedInc;
+            }
+            float chance = SprayChancePercent(points);
+            if (chance <= 0f || rollPercent == null)
+            {
+                return sprayedInc;
+            }
+            if (!rollPercent(chance))
+            {
+                return sprayedInc;
+            }
+            int after = sprayedInc + stack;
+            return after > maxTotal ? maxTotal : after;
+        }
     }
 }

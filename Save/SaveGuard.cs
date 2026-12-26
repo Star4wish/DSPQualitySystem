@@ -18,6 +18,21 @@ namespace DSPQualitySystem.Save
         /// <returns>null when compatible, otherwise a short reason (stable log wording).</returns>
         public static string ValidateDocument(Dictionary<string, object> root, string expectedGameName, int expectedSeed)
         {
+            bool renamed;
+            return ValidateDocument(root, expectedGameName, expectedSeed, out renamed);
+        }
+
+        /// <summary>
+        /// v0.22.0 (Q-C8): the galaxy seed is the hard identity check now. Autosave rotation and
+        /// player renames change `gameName` between the write and the load, and the old name-first
+        /// check threw the whole quality sidecar away. A same-seed name mismatch is only reported
+        /// as a rename (Info). When no seed is available (0) the name check still guards against
+        /// copying a sidecar between two unrelated saves.
+        /// </summary>
+        public static string ValidateDocument(Dictionary<string, object> root, string expectedGameName,
+            int expectedSeed, out bool renamed)
+        {
+            renamed = false;
             if (root == null)
             {
                 return "root is not an object";
@@ -29,13 +44,28 @@ namespace DSPQualitySystem.Save
                 return versionError;
             }
 
-            string nameError = ValidateGameName(ReadString(root, "gameName"), expectedGameName);
-            if (nameError != null)
+            string seedError = ValidateSeed(ReadInt(root, "seed"), expectedSeed);
+            if (seedError != null)
             {
-                return nameError;
+                return seedError;
             }
 
-            return ValidateSeed(ReadInt(root, "seed"), expectedSeed);
+            string nameError = ValidateGameName(ReadString(root, "gameName"), expectedGameName);
+            if (nameError == null)
+            {
+                return null;
+            }
+
+            // Same seed, different name: an autosave rotation (_autosave_0 -> _autosave_1) or a
+            // rename. Accept it, but say so.
+            int fileSeed = ReadInt(root, "seed");
+            if (fileSeed != 0 && expectedSeed != 0 && fileSeed == expectedSeed)
+            {
+                renamed = true;
+                return null;
+            }
+
+            return nameError;
         }
 
         public static string ValidateVersion(int fileVersion)

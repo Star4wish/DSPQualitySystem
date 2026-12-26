@@ -987,5 +987,13 @@ powershell ... -Mode key -Key f5        # 看 inputLevel 是否被 inputs 节点
 - 修复：`CollectShared` 对不存在的键登记 `CountBefore=0` 占位项。
 - 验证：`count 251 inc 0 → 253 inc 8 → 255 inc 16`，最终 `count 276→279 inc 100→112`（4 点/件）；离线 89 checks 全过；DLL `321,536` B / SHA `90E93CD9…`。
 
+## v0.21.0 实机验收（2026-12-26）
+
+- 审计自检修正：`StartupAudit` 中 `TakeTailItems(ref,ref,out,bool)`、`UpdateSplitter/UpdateSplitterAsync(ref)`、`UIItemPicker.Popup`、`UISplitterWindow.OnCircleFilterClick` 的 `expectOut` 长度/标记写错；修正后实机启动 `[Audit]` 告警数为 0。
+- 离线测试：Release 构建 0 warning / 0 error；`OfflineTests` **97 checks ALL PASS**。
+- 实机：在备份后复制 `_autosave_1` 为 `qs_quality_test`，通过 `.dspcore` 注入 QS 侧车（hub 25=10 点、assembler 2=4 点、inserter 21=4 点）；载入日志 `DSPCore sidecar quality block used ('qs_quality_test'): planets=1 buildings=3 bytes=219`；保存日志 `written ('qs_quality_test'): planets=1 buildings=3 bytes=219`；重启后再读入 `used ... buildings=3`，MH hub 槽速 `10000 → 20000`；自动存档 `_autosave_0` 也写入了同一 QS 侧车（3 buildings）。
+- 光环截图可见（10 点建筑）；详细逐项状态、证据与未覆盖项见 `docs\实机验收报告-20261226.md`。
+- 最终 DLL：**367,104 B** / SHA256 `825423C24DA5DC0719629C6FA0A26F4439B6B06FF0F8083D077EB1048F8ABD27`。
+
 
 

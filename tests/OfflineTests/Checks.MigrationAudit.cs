@@ -151,8 +151,9 @@ namespace DSPQualitySystem.OfflineTests
                     present++;
                 }
             }
-            Assert(present == 16, "migration audit: expected 16 DSPCore option bindings, got " + present);
-            Assert(QualityConfigText.PlayerEntries.Length == 16, "migration audit: player cfg must keep exactly 16 entries");
+            Assert(present == 20, "migration audit: expected 20 DSPCore option bindings, got " + present);
+            Assert(QualityConfigText.PlayerEntries.Length == 20,
+                "migration audit: player cfg must keep exactly 20 entries (16 + spray/curve/consume x4)");
             Assert(localization.Contains("mod.Text(TitleKey, \"zh-CN\"") && localization.Contains("mod.Text(TitleKey, \"en-US\""),
                 "migration audit: mod title must be registered in both zh-CN and en-US via ModContext.Text");
             Assert(localization.Contains("mod.Localization.SetDefaultLanguage(\"zh-CN\")"),

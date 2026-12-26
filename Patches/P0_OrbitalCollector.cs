@@ -64,9 +64,14 @@ namespace DSPQualitySystem.Patches
                     before = new int[store.Length];
                     _before = before;
                 }
-                for (int i = 0; i < store.Length; i++)
+                // v0.22.0 (Q-H5): the station update runs on worker threads; snapshot under the
+                // storage array lock (the same lock vanilla station storage uses).
+                lock (store)
                 {
-                    before[i] = store[i].count;
+                    for (int i = 0; i < store.Length; i++)
+                    {
+                        before[i] = store[i].count;
+                    }
                 }
             }
             catch (Exception e)
@@ -103,54 +108,59 @@ namespace DSPQualitySystem.Patches
 
                 int planetId = factory.planet.id;
                 int slots = store.Length < before.Length ? store.Length : before.Length;
-                for (int i = 0; i < slots; i++)
+                // v0.22.0 (Q-H5): read-modify-write the station storage under its lock so the
+                // vanilla collection tick and our postfix cannot lose counts/points.
+                lock (store)
                 {
-                    int added = store[i].count - before[i];
-                    if (added <= 0)
+                    for (int i = 0; i < slots; i++)
                     {
-                        _noTransfer++;
-                        continue;
-                    }
+                        int added = store[i].count - before[i];
+                        if (added <= 0)
+                        {
+                            _noTransfer++;
+                            continue;
+                        }
 
-                    int perItem = QualityData.MinerCollectorIncLevel(factory, entityId, added);
-                    if (perItem <= 0)
-                    {
-                        _zeroRolls++;
+                        int perItem = QualityData.MinerCollectorIncLevel(factory, entityId, added);
+                        if (perItem <= 0)
+                        {
+                            _zeroRolls++;
+                            if (!_firstLogged)
+                            {
+                                _firstLogged = true;
+                                Info("orbital collector quality hook active (p=" + planetId + " e=" + entityId
+                                    + " slot=" + i + " added=" + added
+                                    + " perItem=0: building has no points or the roll missed)");
+                            }
+                            continue;
+                        }
+
+                        int beforeInc = store[i].inc;
+                        store[i].inc = QualityMath.StationIncAfterTransfer(beforeInc, added, perItem,
+                            store[i].count);
+                        _effective++;
+
                         if (!_firstLogged)
                         {
                             _firstLogged = true;
-                            Info("orbital collector quality hook active (p=" + planetId + " e=" + entityId
-                                + " slot=" + i + " added=" + added
-                                + " perItem=0: building has no points or the roll missed)");
+                            Info("orbital collector quality path active: p=" + planetId + " e=" + entityId
+                                + " slot=" + i + " added=" + added + " perItem=" + perItem
+                                + " inc=" + beforeInc + "->" + store[i].inc);
                         }
-                        continue;
-                    }
 
-                    int beforeInc = store[i].inc;
-                    store[i].inc = QualityMath.StationIncAfterTransfer(beforeInc, added, perItem,
-                        store[i].count);
-                    _effective++;
+                        if (_effective % EffectiveLogEvery == 0)
+                        {
+                            Info("orbital collector effective=" + _effective
+                                + " zeroRolls=" + _zeroRolls + " noTransfer=" + _noTransfer);
+                        }
 
-                    if (!_firstLogged)
-                    {
-                        _firstLogged = true;
-                        Info("orbital collector quality path active: p=" + planetId + " e=" + entityId
-                            + " slot=" + i + " added=" + added + " perItem=" + perItem
-                            + " inc=" + beforeInc + "->" + store[i].inc);
-                    }
-
-                    if (_effective % EffectiveLogEvery == 0)
-                    {
-                        Info("orbital collector effective=" + _effective
-                            + " zeroRolls=" + _zeroRolls + " noTransfer=" + _noTransfer);
-                    }
-
-                    if (QualityConfig.DevMode && _debugLogged < DebugLogLimit)
-                    {
-                        _debugLogged++;
-                        Info("orbital collector transfer p=" + planetId + " e=" + entityId
-                            + " slot=" + i + " added=" + added + " perItem=" + perItem
-                            + " inc=" + store[i].inc + "/" + (store[i].count * QualityMath.IncPerItemMax));
+                        if (QualityConfig.DevMode && _debugLogged < DebugLogLimit)
+                        {
+                            _debugLogged++;
+                            Info("orbital collector transfer p=" + planetId + " e=" + entityId
+                                + " slot=" + i + " added=" + added + " perItem=" + perItem
+                                + " inc=" + store[i].inc + "/" + (store[i].count * QualityMath.IncPerItemMax));
+                        }
                     }
                 }
             }

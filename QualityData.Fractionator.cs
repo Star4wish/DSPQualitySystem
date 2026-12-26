@@ -30,6 +30,13 @@ namespace DSPQualitySystem
                 {
                     return 0;
                 }
+                // v0.22.0 (§1 QS x PhotonStockExchange): the exchange reuses FractionatorComponent
+                // for its own machine. Anything whose prefab is not a real fractionator
+                // (fracFluidInputMax == 0) must never write a fractionator quality pool.
+                if (!IsFractionatorEntity(factory, entityId))
+                {
+                    return 0;
+                }
                 int inputLevel = QualityMath.FractionatorInputLevel(fluidInputInc, fluidInputCount,
                     QualityConfig.MaxLevel);
                 int level = QualityRules.RollCycleQuality(planetId, entityId, inputLevel, false);
@@ -76,13 +83,20 @@ namespace DSPQualitySystem
                 {
                     return traffic.TryInsertItemAtHead(beltId, productId, 1, 0);
                 }
-                inc = TakeOneProductInc(planetId, entityId);
-                took = inc > 0;
+                if (!IsFractionatorEntity(factory, entityId))
+                {
+                    // Not a fractionator (e.g. PhotonStockExchange): pass the vanilla insert through.
+                    return traffic.TryInsertItemAtHead(beltId, productId, 1, 0);
+                }
+                // v0.22.0 (Q-C7): the old `took = inc > 0` skipped the rollback for a 0-point
+                // product. The product count still left the pool, so a blocked belt silently ate
+                // it and the next retry could ship a 10-point product that was never produced.
+                took = TryTakeOneProductInc(planetId, entityId, out inc);
                 bool inserted = traffic.TryInsertItemAtHead(beltId, productId, 1, (byte)inc);
                 if (!inserted && took)
                 {
                     // Belt full: the product stays in productOutputCount and is retried next tick,
-                    // so the point has to go back to the pool (atomic take/rollback).
+                    // so the point/count has to go back to the pool (atomic take/rollback).
                     AddPool(planetId, entityId, inc, 1);
                 }
                 return inserted;
@@ -105,16 +119,51 @@ namespace DSPQualitySystem
             }
         }
 
+        /// <summary>
+        /// v0.22.0 (§1): true only for a real fractionator building (prefabDesc.fracFluidInputMax
+        /// &gt; 0). The quality hooks run inside FractionatorComponent.InternalUpdate for every
+        /// entity that uses the component, including the stock exchange's machine.
+        /// </summary>
+        private static bool IsFractionatorEntity(PlanetFactory factory, int entityId)
+        {
+            try
+            {
+                if (factory == null || factory.entityPool == null || entityId <= 0
+                    || entityId >= factory.entityPool.Length)
+                {
+                    return false;
+                }
+                EntityData entity = factory.entityPool[entityId];
+                if (entity.id != entityId || entity.protoId <= 0)
+                {
+                    return false;
+                }
+                ItemProto proto = LDB.items.Select(entity.protoId);
+                return proto != null && proto.prefabDesc != null && proto.prefabDesc.fracFluidInputMax > 0;
+            }
+            catch (System.Exception)
+            {
+                return false;
+            }
+        }
+
         /// <summary>P2: a new fractionator recipe must not inherit the pool of the previous one.</summary>
         public static void ClearPool(int planetId, int entityId)
         {
             PlanetQuality quality = Get(planetId);
-            if (quality == null || entityId < 0 || entityId >= quality.poolCount.Length)
+            if (quality == null || entityId < 0 || entityId >= quality.Capacity)
             {
                 return;
             }
-            quality.poolInc[entityId] = 0;
-            quality.poolCount[entityId] = 0;
+            lock (quality.SyncRoot)
+            {
+                if (entityId >= quality.poolInc.Length || entityId >= quality.poolCount.Length)
+                {
+                    return;
+                }
+                quality.poolInc[entityId] = 0;
+                quality.poolCount[entityId] = 0;
+            }
         }
     }
 }

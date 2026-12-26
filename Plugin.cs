@@ -119,6 +119,11 @@ namespace DSPQualitySystem
                 }
                 HandleHotkeys();
 
+                // v0.22.0 (§3.3d): consume-priority hotkey + HUD badge (player-facing).
+                Patches.P4_ConsumePriority.Tick();
+                // v0.22.0 (Q-H6): main-thread one-shot power range sweep for loaded saves.
+                Patches.P5_PowerRange.Tick();
+
                 // v0.11.9 (task-19): refresh the golden ring overlay for this frame.
                 // (v0.15.0 removed the outline tick.)
                 Patches.P5_TenPointHalo.Tick();
@@ -144,6 +149,8 @@ namespace DSPQualitySystem
             {
                 Patches.P5_TenPointHalo.Shutdown();
                 Patches.P6_ItemQualityBadges.Shutdown();
+                Patches.P5_SorterFilterUi.Shutdown();
+                Patches.P4_ConsumePriority.Shutdown();
                 var harmony = Harmony;
                 Harmony = null;
                 if (harmony != null)
@@ -311,7 +318,11 @@ namespace DSPQualitySystem
                 + " tenPointMarkerStyle=" + QualityConfig.MarkerStyleName
                 + " tenPointHaloSize=" + QualityConfig.TenPointHaloSizeClamped.ToString("F2")
                 + " tenPointHaloPulse=" + QualityConfig.HaloPulseEnabled
-                + " tenPointHaloSpin=" + QualityConfig.HaloSpinClamped.ToString("F1"));
+                + " tenPointHaloSpin=" + QualityConfig.HaloSpinClamped.ToString("F1")
+                + " | sprayUsesPreset=" + QualityConfig.SprayUsesPresetNormalized
+                + " qualityCurve=" + (QualityConfig.QualityCurveIsSmooth ? "smooth" : "classic")
+                + " consumePriorityMode=" + QualityConfig.ConsumePriorityModeNormalized
+                + " consumePriorityHotkey=" + QualityConfig.ConsumePriorityHotkeyText);
 
             // v0.15.0: former cfg keys that are now internal constants (kept off the player surface).
             Log.LogInfo("[QSystem] cfg builtin=(internal constants, no longer user-editable) enabled="

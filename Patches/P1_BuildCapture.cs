@@ -124,7 +124,13 @@ namespace DSPQualitySystem.Patches
                         continue;
                     }
 
-                    QualityData.SetPrebuildInc(-preview.objId, perItem);
+                    int planetId = __instance.factory != null ? __instance.factory.planetId
+                        : QualityEnv.CurrentPlanetId;
+                    if (planetId < 0)
+                    {
+                        continue;
+                    }
+                    QualityData.SetPrebuildInc(planetId, -preview.objId, perItem);
                     bound++;
                 }
 
@@ -159,7 +165,7 @@ namespace DSPQualitySystem.Patches
             {
                 if (__result > 0)
                 {
-                    QualityData.ClearPrebuild(__result);
+                    QualityData.ClearPrebuild(__instance.planetId, __result);
                     // v0.11.5: generic preference - the building inherits the points of the building
                     // item that was actually consumed for it.
                     // v0.15.0: the blueprint-carried-quality experiment was removed, so this is the
@@ -168,7 +174,7 @@ namespace DSPQualitySystem.Patches
                     // the backpack branch of CreatePrebuilds (asm_full.cs:155445-155448) which never
                     // calls Player.UseHandItems. That branch is why backpack-built buildings such as
                     // the 大型采矿机 previously stayed at 0 points.
-                    P4_ConsumePriority.CapturePasteConsumed(prebuild, __result);
+                    P4_ConsumePriority.CapturePasteConsumed(__instance, prebuild, __result);
                 }
             }
             catch (Exception e)
@@ -197,7 +203,7 @@ namespace DSPQualitySystem.Patches
                     return;
                 }
 
-                int perItem = QualityData.TakePrebuildInc(prebuildId);
+                int perItem = QualityData.TakePrebuildInc(__instance.planetId, prebuildId);
                 if (perItem <= 0)
                 {
                     return;

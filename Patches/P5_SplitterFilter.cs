@@ -228,6 +228,14 @@ namespace DSPQualitySystem.Patches
                     return true;
                 }
 
+                // v0.22.0 (Q-C3): volatile fast exit while no filter rule exists anywhere. This is
+                // the common case on every splitter tick of every planet.
+                if (!QualityData.HasAnyFilterRules)
+                {
+                    _skipNoRule++;
+                    return true;
+                }
+
                 SplitterComponent sp = __0;
                 if (sp.id <= 0 || sp.entityId <= 0)
                 {
@@ -430,6 +438,13 @@ namespace DSPQualitySystem.Patches
 
                 if (moved)
                 {
+                    // v0.22.0 (Q-H4): OutputAlternate rotated output0..3. The old loop kept using
+                    // the snapshot taken before the first move, so the next cargo's slot mapping
+                    // (FindOutputIndex) pointed at the wrong port. Refresh after every move.
+                    outs[0] = sp.output0;
+                    outs[1] = sp.output1;
+                    outs[2] = sp.output2;
+                    outs[3] = sp.output3;
                     routed++;
                 }
             }
@@ -480,6 +495,38 @@ namespace DSPQualitySystem.Patches
                 return false;
             }
 
+            // v0.22.0 (Q-C3 / Q-H4): UpdateSplitterAsync runs on worker threads and other belts can
+            // touch both paths concurrently. Lock the two CargoPath.buffer objects in a global id
+            // order (no AB-BA deadlock), and treat cargo id <= 0 as "nothing picked" (the old
+            // picked < 0 accepted a 0 id and inserted an empty cargo into the output path).
+            CargoPath first = inPath;
+            CargoPath second = outPath;
+            if (!ReferenceEquals(inPath, outPath) && outPath.id < inPath.id)
+            {
+                first = outPath;
+                second = inPath;
+            }
+
+            if (ReferenceEquals(first, second))
+            {
+                lock (first.buffer)
+                {
+                    return MoveUnderLock(ref sp, inPath, outPath, slot, inputIndex);
+                }
+            }
+
+            lock (first.buffer)
+            {
+                lock (second.buffer)
+                {
+                    return MoveUnderLock(ref sp, inPath, outPath, slot, inputIndex);
+                }
+            }
+        }
+
+        private static bool MoveUnderLock(ref SplitterComponent sp, CargoPath inPath, CargoPath outPath,
+            int slot, int inputIndex)
+        {
             int blank = outPath.TestBlankAtHead();
             if (blank < 0)
             {
@@ -487,7 +534,7 @@ namespace DSPQualitySystem.Patches
             }
 
             int picked = inPath.TryPickCargoAtEnd();
-            if (picked < 0)
+            if (picked <= 0)
             {
                 return false;
             }

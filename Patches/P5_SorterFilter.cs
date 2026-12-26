@@ -598,6 +598,11 @@ namespace DSPQualitySystem.Patches
             {
                 return;
             }
+            // v0.22.0 (Q-C3): volatile fast exit when no sorter/ splitter rule exists anywhere.
+            if (!QualityData.HasAnyFilterRules)
+            {
+                return;
+            }
 
             try
             {
@@ -1150,12 +1155,21 @@ namespace DSPQualitySystem.Patches
             int takenInc = QualityMath.SplitStorageInc(grids[found].inc, grids[found].count, 1,
                 out int restInc, out int restCount);
             itemId = grids[found].itemId;
+            // v0.22.0 (Q-H4): hand the caller the points split_inc actually assigned to this one
+            // item (including the integer remainder), not the truncated per-item average. The old
+            // value lost the remainder and did not match vanilla TakeTailItems.
+            points = takenInc < 0 ? 0 : takenInc;
             grids[found].count = restCount;
             grids[found].inc = restInc;
             if (grids[found].count <= 0)
             {
-                grids[found].itemId = 0;
+                // A filtered grid keeps its filter id visible; an unfiltered grid becomes empty.
+                grids[found].itemId = grids[found].filter;
                 grids[found].inc = 0;
+                if (grids[found].filter == 0)
+                {
+                    grids[found].stackSize = 0;
+                }
             }
 
             return true;
@@ -1209,8 +1223,10 @@ namespace DSPQualitySystem.Patches
 
             int entityId = assembler.entityId;
             int planetId = factory.planetId;
-            int poolInc = QualityData.GetPoolInc(planetId, entityId);
-            int poolCount = QualityData.GetPoolCount(planetId, entityId);
+            // v0.22.0 (Q-H4): one lock, one consistent (inc, count) snapshot.
+            int poolInc;
+            int poolCount;
+            QualityData.GetPoolSnapshot(planetId, entityId, out poolInc, out poolCount);
             int perItem = QualityMath.TakeOne(poolInc, poolCount, Cargo.kIncLevelMax, out int _, out int _);
 
             int chosen = perItem >= min ? 1 : -1;
@@ -1280,7 +1296,7 @@ namespace DSPQualitySystem.Patches
                 }
 
                 EjectorComponent ejector = system.ejectorPool[poolId];
-                if (ejector.id < 0)
+                if (ejector.id <= 0)
                 {
                     return true;
                 }

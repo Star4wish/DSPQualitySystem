@@ -408,6 +408,8 @@ namespace DSPQualitySystem.OfflineTests
 
         private static void CheckSpeedCurve()
         {
+            // These assertions pin the classic table; the new smooth table has its own test.
+            QualityMath.UseSmoothCurve = false;
             double[] expected = { 0.0, 2.5, 5.0, 7.5, 10.0, 15.0, 20.0, 30.0, 40.0, 60.0, 100.0 };
             for (int i = 0; i < expected.Length; i++)
             {
@@ -436,6 +438,7 @@ namespace DSPQualitySystem.OfflineTests
 
         private static void CheckChargeCurve()
         {
+            QualityMath.UseSmoothCurve = false;
             Assert(QualityMath.ChargeCapFrom(1200, 100, 8000, 0, true, 2f, 50f) == 0,
                 "curve 0 points = vanilla charge");
             Assert(QualityMath.ChargeCapFrom(1200, 100, 8000, 10, true, 2f, 50f) == 2400,

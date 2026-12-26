@@ -18,6 +18,13 @@ namespace DSPQualitySystem.Diag
         /// <summary>R-3 hook: one mined item received quality points (rare unless testing).</summary>
         public static void RecordMinerHit(int entityId, int inc)
         {
+            // v0.22.0 (Q-M1): probes are a DSPQS_DEV=1 tool. In a release build the hot-path
+            // counters were still being written from every worker core (false-sharing on the
+            // shared cache line), even though nobody could read them.
+            if (!QualityConfig.DevMode)
+            {
+                return;
+            }
             _minerHits++;
             if (QualityConfig.DebugProbes == null || !QualityConfig.DebugProbes.Value)
             {
@@ -41,6 +48,10 @@ namespace DSPQualitySystem.Diag
         /// </summary>
         public static void RecordMinerCall(int entityId, int level)
         {
+            if (!QualityConfig.DevMode)
+            {
+                return;
+            }
             _minerCalls++;
             _lastMinerEntity = entityId;
             _lastMinerLevel = level;

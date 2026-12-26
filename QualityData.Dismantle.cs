@@ -27,7 +27,7 @@ namespace DSPQualitySystem
                 {
                     return 0;
                 }
-                if (factory == null || factory.planet == null || entityId <= 0)
+                if (factory == null || factory.planet == null || entityId == 0)
                 {
                     return 0;
                 }
@@ -36,7 +36,18 @@ namespace DSPQualitySystem
                 {
                     return 0;
                 }
-                byte points = GetBuildingInc(planetId, entityId);
+                // v0.22.0 (Q-M1): dismantling a paid ghost prebuild (objId < 0) used to return its
+                // building item with inc 0 because the lookup only understood real entities. The
+                // prebuildInc receipt is the points already paid for it; consume it here.
+                int points;
+                if (entityId < 0)
+                {
+                    points = TakePrebuildInc(planetId, -entityId);
+                }
+                else
+                {
+                    points = GetBuildingInc(planetId, entityId);
+                }
                 int inc = QualityMath.DismantleIncFrom(points, Cargo.kIncLevelMax, true);
                 if (inc > 0 && QualityConfig.DebugProbes.Value && _dismantleDebugLogged < 20)
                 {

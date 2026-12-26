@@ -8,11 +8,12 @@ namespace DSPQualitySystem
     /// v0.15.0 (hotfix): the player-facing config layout, kept free of any BepInEx / Unity types so the
     /// text builder can be exercised by the offline test project.
     ///
-    /// The cfg file is the player's only view of the mod, so it has to stay at exactly the 16 keys that
-    /// are still exposed. BepInEx itself never removes an entry that a plugin stops binding: it keeps it
-    /// in <c>orphanedEntries</c> and writes it back on the next save. That is why v0.15.0 shipped a
-    /// migration that used <c>ConfigFile.Save()</c> and still ended up with the 16 new keys plus all 47
-    /// legacy keys in one file. This class builds the finished file text from scratch instead.
+    /// The cfg file is the player's only view of the mod, so it has to stay at exactly the 20 keys that
+    /// are still exposed (16 from v0.15.0 plus the v0.22.0 spray/curve/consume switches). BepInEx
+    /// itself never removes an entry that a plugin stops binding: it keeps it in <c>orphanedEntries</c>
+    /// and writes it back on the next save. That is why v0.15.0 shipped a migration that used
+    /// <c>ConfigFile.Save()</c> and still ended up with the 16 new keys plus all 47 legacy keys in one
+    /// file. This class builds the finished file text from scratch instead.
     /// </summary>
     public static class QualityConfigText
     {
@@ -41,7 +42,7 @@ namespace DSPQualitySystem
         public static readonly CfgEntry[] PlayerEntries =
         {
             new CfgEntry("isolateBuildingStacks", "Boolean", "true",
-                "【DSP 品质系统 v0.15.0】本文件只开放 16 个玩家开关，其余平衡参数已内置；"
+                "【DSP 品质系统 v0.21.0（含本轮 0.22.0 修复）】本文件只开放 20 个玩家开关，其余平衡参数已内置；"
                 + "调试探针需环境变量 DSPQS_DEV=1。"
                 + "｜隔离-背包建筑分格：true = 玩家背包里的同类建筑按每件品质点数分格存放"
                 + "（0 点与 10 点不会合并成一格）；false = 原版合并行为。非建筑物品始终按原版合并。"),
@@ -76,6 +77,22 @@ namespace DSPQualitySystem
                 "品质加成-喷涂机额外品质点：true = 喷涂机按自身建筑品质点数，在喷到的物品上"
                 + "额外 +1 品质点（同一曲线当概率：0 点 0%、5 点 15%、10 点 100%，已达 10 点上限不加）；"
                 + "false = 原版喷涂结果。"),
+
+            new CfgEntry("sprayUsesPreset", "String", "balanced",
+                "增产剂喷涂次数档位：vanilla = 原版 12/24/60 次；balanced = 4/8/16 次（默认，"
+                + "兼顾品质稀缺与产线压力）；hardcore = 旧版 1/1/1 次（60 倍消耗）。"
+                + "修改后需重启游戏；旧存档里的喷涂机存量会按比例换算。"),
+            new CfgEntry("qualityCurve", "String", "smooth",
+                "品质曲线：smooth = 平滑曲线 0/5/10/15/22/30/40/52/65/80/100%（默认，"
+                + "4 点即有 +22% 提速/升品）；classic = 经典曲线 0/2.5/5/7.5/10/15/20/30/40/60/100%。"
+                + "影响速度、充电、研究、射速、发电、发射、喷涂与升品概率。修改后重启游戏生效。"),
+            new CfgEntry("consumePriorityMode", "String", "auto",
+                "建造消耗优先级：auto = 跟随旧开关（默认优先高品）；high = 优先高品；"
+                + "low = 优先低品；zero = 仅消耗 0 品（没有 0 品时不用高品建筑）。"
+                + "游戏内可用热键循环切换并把选择写回本键。"),
+            new CfgEntry("consumePriorityHotkey", "String", "LeftAlt+Q",
+                "消耗优先级切换热键：格式为 [修饰键+]按键，如 LeftAlt+Q、F8、LeftCtrl+LeftShift+Q。"
+                + "修饰键：LeftAlt/RightAlt/LeftCtrl/RightCtrl/LeftShift/RightShift。"),
 
             new CfgEntry("itemQualityBadges", "Boolean", "true",
                 "可视化-物品品质角标：true = 在物品图标角上显示每件品质点数（0–10，按 总点数/堆叠数"

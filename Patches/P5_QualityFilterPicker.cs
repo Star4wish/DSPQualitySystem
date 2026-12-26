@@ -68,6 +68,9 @@ namespace DSPQualitySystem.Patches
         private static int _planetId = -1;
         private static int _entityId;
         private static int _port = -1;
+        /// <summary>v0.22.0 (Q-H6): frame in which the click handler captured the context. A popup
+        /// opened from any other code path must not inherit this context.</summary>
+        private static int _contextFrame = -1;
 
         // Current editor state while the picker is open.
         private static int _itemId;
@@ -83,6 +86,24 @@ namespace DSPQualitySystem.Patches
 
         internal static bool Armed { get { return _armed; } }
         internal static string Reason { get { return _reason; } }
+
+        /// <summary>v0.22.0 (Q-C1 static reset): drop a half-open picker context on load/new game.</summary>
+        internal static void ResetState()
+        {
+            try
+            {
+                DestroyRow();
+            }
+            catch (Exception)
+            {
+            }
+            _kind = Kind.None;
+            _contextFrame = -1;
+            _planetId = -1;
+            _entityId = 0;
+            _port = -1;
+            _picker = null;
+        }
 
         internal static string Describe()
         {
@@ -246,6 +267,7 @@ namespace DSPQualitySystem.Patches
                 }
 
                 _kind = Kind.Splitter;
+                _contextFrame = Time.frameCount;
                 _planetId = __instance.factory.planet.id;
                 _entityId = sp.entityId;
                 _port = slot;
@@ -289,6 +311,7 @@ namespace DSPQualitySystem.Patches
                 }
 
                 _kind = Kind.Sorter;
+                _contextFrame = Time.frameCount;
                 _planetId = __instance.factory.planet.id;
                 _entityId = ins.entityId;
                 _port = -1;
@@ -309,6 +332,16 @@ namespace DSPQualitySystem.Patches
             {
                 if (_kind == Kind.None || UIRoot.instance == null || UIRoot.instance.uiGame == null)
                 {
+                    return;
+                }
+
+                // v0.22.0 (Q-H6): only the picker opened by the click that just captured the
+                // context belongs to us. A vanilla picker opened from another window used to
+                // inherit the stale (planet, entity) and grow our footer row anyway.
+                if (_contextFrame != Time.frameCount)
+                {
+                    _kind = Kind.None;
+                    _contextFrame = -1;
                     return;
                 }
 
@@ -367,6 +400,7 @@ namespace DSPQualitySystem.Patches
         private static void ClosePostfix()
         {
             _kind = Kind.None;
+            _contextFrame = -1;
             _planetId = -1;
             _entityId = 0;
             _port = -1;

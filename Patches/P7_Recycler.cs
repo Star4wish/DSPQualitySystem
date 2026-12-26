@@ -92,7 +92,6 @@ namespace DSPQualitySystem.Patches
 
         private static int _logged;
         private static int _tickCounter;
-        private static int _currentPlanetId = -1;
 
         // Diagnostics only, but the probe runs on the parallel sprayer ticks: plain dictionaries
         // would throw "concurrent update corrupted its state" (observed live on 2026-11-22).
@@ -232,7 +231,8 @@ namespace DSPQualitySystem.Patches
                 return;
             }
 
-            _currentPlanetId = planetId;
+            // v0.22.0 (Q-H3): planetId is a local now; the old static _currentPlanetId was shared
+            // by every sprayer worker thread and leaked the last planet into the probes.
 
             // Orphan-account sweep (self-throttled by _tickCounter).
             Prune(traffic, planetId);
@@ -246,20 +246,20 @@ namespace DSPQualitySystem.Patches
 
             if (comp.incBeltId <= 0)
             {
-                Probe(ref comp, compId, room, "idle", "noIncBelt", default(Cargo), false, -1);
+                Probe(planetId, ref comp, compId, room, "idle", "noIncBelt", default(Cargo), false, -1);
                 return;
             }
 
             if (traffic.beltPool == null || comp.incBeltId >= traffic.beltPool.Length)
             {
-                Probe(ref comp, compId, room, "idle", "badBelt", default(Cargo), false, -1);
+                Probe(planetId, ref comp, compId, room, "idle", "badBelt", default(Cargo), false, -1);
                 return;
             }
 
             var belt = traffic.beltPool[comp.incBeltId];
             if (belt.id != comp.incBeltId)
             {
-                Probe(ref comp, compId, room, "idle", "noBelt", default(Cargo), false, -1);
+                Probe(planetId, ref comp, compId, room, "idle", "noBelt", default(Cargo), false, -1);
                 return;
             }
 
@@ -275,7 +275,7 @@ namespace DSPQualitySystem.Patches
 
             if (path == null)
             {
-                Probe(ref comp, compId, room, "idle", "noPath", default(Cargo), false, -1);
+                Probe(planetId, ref comp, compId, room, "idle", "noPath", default(Cargo), false, -1);
                 return;
             }
 
@@ -304,26 +304,38 @@ namespace DSPQualitySystem.Patches
 
             if (!hasCargo)
             {
-                Probe(ref comp, compId, room, "idle", "noCargo", default(Cargo), false, inputIndex);
+                Probe(planetId, ref comp, compId, room, "idle", "noCargo", default(Cargo), false, inputIndex);
                 return;
             }
 
             if (cargo.item <= 0 || cargo.stack <= 0)
             {
-                Probe(ref comp, compId, room, "idle", "emptyCargo", cargo, true, inputIndex);
+                Probe(planetId, ref comp, compId, room, "idle", "emptyCargo", cargo, true, inputIndex);
                 return;
             }
 
             if (IsCatalyst(cargo.item))
             {
-                Probe(ref comp, compId, room, "sprayer", "catalyst", cargo, true, inputIndex);
+                Probe(planetId, ref comp, compId, room, "sprayer", "catalyst", cargo, true, inputIndex);
+                return;
+            }
+
+            // v0.22.0 (§3.3a): close the "10-point miner + recycler = free Mk.III" loop. Raw
+            // resources (EItemType.Resource: every ore, coal, stone, oil, water...) are never
+            // harvested, no matter how many quality points they carry. Only processed items can
+            // be recycled, so free mined quality points cannot be turned into spray uses.
+            if (IsRawResource(cargo.item))
+            {
+                P5Common.Effective(ref _lowSkipped, "recycler", " raw-resource item=" + cargo.item
+                    + " inc=" + cargo.inc + " stack=" + cargo.stack);
+                Probe(planetId, ref comp, compId, room, "sprayer", "rawResource", cargo, true, inputIndex);
                 return;
             }
 
             int cargoPoints = QualityRecyclerMath.PointsFromCargoInc(cargo.inc);
             if (cargoPoints <= 0)
             {
-                Probe(ref comp, compId, room, "sprayer", "noPoints", cargo, true, inputIndex);
+                Probe(planetId, ref comp, compId, room, "sprayer", "noPoints", cargo, true, inputIndex);
                 return;
             }
 
@@ -331,21 +343,21 @@ namespace DSPQualitySystem.Patches
             if (!QualityRecyclerMath.ShouldHarvest(cargoPoints, cargo.stack, minPerItem))
             {
                 P5Common.Effective(ref _lowSkipped, "recycler", " low-points item=" + cargo.item + " inc=" + cargoPoints + " stack=" + cargo.stack + " min=" + minPerItem);
-                Probe(ref comp, compId, room, "sprayer", "lowPoints", cargo, true, inputIndex);
+                Probe(planetId, ref comp, compId, room, "sprayer", "lowPoints", cargo, true, inputIndex);
                 return;
             }
 
             if (room <= 0)
             {
                 P5Common.Effective(ref _tankFull, "recycler", " tank-full eid=" + compId + " tank=" + comp.incCount + "/" + comp.incCapacity);
-                Probe(ref comp, compId, room, "sprayer", "tankFull", cargo, true, inputIndex);
+                Probe(planetId, ref comp, compId, room, "sprayer", "tankFull", cargo, true, inputIndex);
                 return;
             }
 
             RecyclerState state = QualityData.GetRecyclerState(planetId, compId);
             if (state.Points >= MaxAccountPoints)
             {
-                Probe(ref comp, compId, room, "sprayer", "accountFull", cargo, true, inputIndex);
+                Probe(planetId, ref comp, compId, room, "sprayer", "accountFull", cargo, true, inputIndex);
                 return;
             }
 
@@ -356,7 +368,26 @@ namespace DSPQualitySystem.Patches
             int picked;
             try
             {
-                picked = path.TryPickItem(inputIndex, ScanWindow, cargo.item, out pickedStack, out pickedInc);
+                // v0.22.0 (Q-H3): the cargo was inspected without a lock; another belt consumer
+                // (inserter, sprayer, another recycler) can replace it before TryPickItem runs.
+                // Re-inspect and pick inside the path lock so we only destroy what we evaluated.
+                // TryPickItem takes the same lock (re-entrant) and the buffer never moves while it
+                // is held.
+                lock (path.buffer)
+                {
+                    Cargo confirm;
+                    int confirmId;
+                    int confirmOffset;
+                    if (!path.GetCargoAtIndex(inputIndex, out confirm, out confirmId, out confirmOffset)
+                        || confirm.item != cargo.item || confirm.stack != cargo.stack
+                        || confirm.inc != cargo.inc)
+                    {
+                        Probe(planetId, ref comp, compId, room, "sprayer", "changed", default(Cargo), false,
+                            inputIndex);
+                        return;
+                    }
+                    picked = path.TryPickItem(inputIndex, ScanWindow, cargo.item, out pickedStack, out pickedInc);
+                }
             }
             catch (Exception ex)
             {
@@ -366,7 +397,7 @@ namespace DSPQualitySystem.Patches
 
             if (picked <= 0)
             {
-                Probe(ref comp, compId, room, "sprayer", "pickFailed", cargo, true, inputIndex);
+                Probe(planetId, ref comp, compId, room, "sprayer", "pickFailed", cargo, true, inputIndex);
                 return;
             }
 
@@ -396,32 +427,48 @@ namespace DSPQualitySystem.Patches
             int units = QualityRecyclerMath.SpraysThatFit(account, room);
             if (units > 0)
             {
-                EnsureBrand(ref comp);
-                comp.incCount += units;
-                if (comp.incCapacity > 0 && comp.incCount > comp.incCapacity)
+                // v0.22.0 (Q-H3): spend first, then credit exactly what was actually spent. The old
+                // code credited `units` sprays and rewrote the account afterwards; a concurrent
+                // harvest could shrink the account in between, turning the difference into free
+                // spray uses. The redundant SetRecyclerPoints write is gone (the remainder is
+                // already left in the account by TakeRecyclerPoints).
+                int spend = units * PointsPerSprayValue;
+                int spent = QualityData.TakeRecyclerPoints(planetId, compId, spend);
+                units = PointsPerSprayValue > 0 ? spent / PointsPerSprayValue : 0;
+                if (units > 0)
                 {
-                    comp.incCount = comp.incCapacity;
-                }
+                    EnsureBrand(ref comp);
+                    comp.incCount += units;
+                    if (comp.incCapacity > 0 && comp.incCount > comp.incCapacity)
+                    {
+                        comp.incCount = comp.incCapacity;
+                    }
 
-                comp.extraIncCount = 0;
-                QualityData.TakeRecyclerPoints(planetId, compId, units * PointsPerSprayValue);
-                _spraysOut += units;
-                int remainder = account - units * PointsPerSprayValue;
-                if (remainder > 0)
+                    // v0.22.0 (Q-H3): never touch extraIncCount here. It belongs to the vanilla
+                    // spray mechanics; zeroing it threw away points that were already in the tank.
+                    _spraysOut += units;
+                    int remainder = account - spent;
+                    if (remainder < 0)
+                    {
+                        remainder = 0;
+                    }
+
+                    string line = Tag + " recycled eid=" + compId + " item=" + cargo.item + " stack=" + pickedStack
+                        + " points=+" + gained + " sprays=+" + units + " tank=" + comp.incCount + "/" + comp.incCapacity
+                        + " carried=" + remainder;
+                    P5Common.Debug(ref _logged, line);
+                    Probe(planetId, ref comp, compId,
+                        QualityRecyclerMath.FreeRoom(comp.incCapacity, comp.incCount, comp.extraIncCount),
+                        "harvest", "recycled", cargo, true, inputIndex);
+                }
+                else
                 {
-                    QualityData.SetRecyclerPoints(planetId, compId, remainder);
+                    Probe(planetId, ref comp, compId, room, "harvest", "queued", cargo, true, inputIndex);
                 }
-
-                string line = Tag + " recycled eid=" + compId + " item=" + cargo.item + " stack=" + pickedStack
-                    + " points=+" + gained + " sprays=+" + units + " tank=" + comp.incCount + "/" + comp.incCapacity
-                    + " carried=" + (remainder > 0 ? remainder : 0);
-                P5Common.Debug(ref _logged, line);
-                Probe(ref comp, compId, QualityRecyclerMath.FreeRoom(comp.incCapacity, comp.incCount, comp.extraIncCount),
-                    "harvest", "recycled", cargo, true, inputIndex);
             }
             else
             {
-                Probe(ref comp, compId, room, "harvest", "queued", cargo, true, inputIndex);
+                Probe(planetId, ref comp, compId, room, "harvest", "queued", cargo, true, inputIndex);
             }
 
             Persist(traffic, comp);
@@ -497,11 +544,37 @@ namespace DSPQualitySystem.Patches
             return false;
         }
 
+        /// <summary>v0.22.0 (§3.3a): true for raw resources (ore, coal, stone, crude oil, water...).</summary>
+        private static bool IsRawResource(int itemId)
+        {
+            try
+            {
+                if (itemId <= 0 || LDB.items == null)
+                {
+                    return false;
+                }
+                ItemProto proto = LDB.items.Select(itemId);
+                return proto != null && proto.Type == EItemType.Resource;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         /// <summary>Give the tank the Mk.III brand when it is empty, so the spray branch can consume
         /// the uses we accumulate (incCount is brand-agnostic, but incAbility / incSprayTimes are not).</summary>
         private static void EnsureBrand(ref SpraycoaterComponent comp)
         {
             if (comp.incItemId == SprayItemMk3)
+            {
+                return;
+            }
+
+            // v0.22.0 (Q-H3): only an EMPTY tank may be re-branded. The old code turned a partly
+            // used Mk.I/II tank into Mk.III without changing its remaining uses, i.e. it upgraded
+            // the player's cheaper catalyst for free.
+            if (comp.incCount > 0 || comp.extraIncCount > 0)
             {
                 return;
             }
@@ -595,8 +668,8 @@ namespace DSPQualitySystem.Patches
         /// tank emptied) and every 200th call. Field test v1 gave no log at all, so this is the
         /// cheapest way to see what the machine actually sees.
         /// </summary>
-        private static void Probe(ref SpraycoaterComponent comp, int compId, int room, string mode, string reason,
-            Cargo cargo, bool hasCargo, int inputIndex)
+        private static void Probe(int planetId, ref SpraycoaterComponent comp, int compId, int room, string mode,
+            string reason, Cargo cargo, bool hasCargo, int inputIndex)
         {
             try
             {
@@ -651,7 +724,7 @@ namespace DSPQualitySystem.Patches
 
                 sb.Append("} mode=").Append(mode).Append(" reason=").Append(reason)
                     .Append(" calls=").Append(calls)
-                    .Append(" account=").Append(_currentPlanetId >= 0 ? QualityData.GetRecyclerState(_currentPlanetId, compId).Points : 0);
+                    .Append(" account=").Append(planetId >= 0 ? QualityData.GetRecyclerState(planetId, compId).Points : 0);
 
                 _probes++;
                 if (changed)
@@ -726,6 +799,29 @@ namespace DSPQualitySystem.Patches
                 }
             }
             return false;
+        }
+
+        /// <summary>v0.22.0 (Q-C1 static reset): drop per-world counters and probe maps on load.</summary>
+        internal static void ResetState()
+        {
+            try
+            {
+                _harvested = 0;
+                _items = 0;
+                _pointsIn = 0;
+                _spraysOut = 0;
+                _lowSkipped = 0;
+                _tankFull = 0;
+                _probes = 0;
+                _pruned = 0;
+                _logged = 0;
+                _tickCounter = 0;
+                ProbeCalls.Clear();
+                ProbeSignature.Clear();
+            }
+            catch (Exception)
+            {
+            }
         }
 
         internal static string Describe()

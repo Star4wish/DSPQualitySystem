@@ -67,8 +67,13 @@ namespace DSPQualitySystem.Save
 
         private sealed class Parser
         {
+            /// <summary>v0.22.0 (Q-M1): hard nesting limit so a corrupt/hostile sidecar cannot
+            /// blow the stack with a 100k-deep array.</summary>
+            private const int MaxDepth = 64;
+
             private readonly string _text;
             private int _pos;
+            private int _depth;
 
             public Parser(string text)
             {
@@ -111,10 +116,25 @@ namespace DSPQualitySystem.Save
                 }
 
                 char c = _text[_pos];
+                if (c == '{' || c == '[')
+                {
+                    _depth++;
+                    if (_depth > MaxDepth)
+                    {
+                        _depth--;
+                        throw new FormatException("json nesting too deep (> " + MaxDepth + ") at offset " + _pos);
+                    }
+                    try
+                    {
+                        return c == '{' ? (object)ParseObject() : ParseArray();
+                    }
+                    finally
+                    {
+                        _depth--;
+                    }
+                }
                 switch (c)
                 {
-                    case '{': return ParseObject();
-                    case '[': return ParseArray();
                     case '"': return ParseString();
                     case 't': Expect("true"); return true;
                     case 'f': Expect("false"); return false;

@@ -154,9 +154,13 @@ namespace DSPQualitySystem
                 // observation only: never disturb the production path
             }
         }
-        private static readonly System.Collections.Generic.HashSet<int> ExcludedStorageIds =
-            new System.Collections.Generic.HashSet<int>();
-        private static bool _mechaStoragesScanned;
+        /// <summary>
+        /// v0.22.0 (Q-M1): mecha storages are excluded by OBJECT IDENTITY, not by storage.id.
+        /// storage.id is only unique per planet (it is a pool index), so the old HashSet&lt;int&gt;
+        /// could exclude an unrelated storage of the current planet that happened to share the id.
+        /// </summary>
+        private static StorageComponent[] _mechaStorages;
+        private static Player _mechaStorageOwner;
         private static bool _mechaStorageWarningLogged;
 
         /// <summary>
@@ -187,7 +191,7 @@ namespace DSPQualitySystem
                     return false;
                 }
                 EnsureMechaStoragesExcluded();
-                if (ExcludedStorageIds.Contains(storage.id))
+                if (IsMechaStorage(storage))
                 {
                     return false;
                 }
@@ -216,10 +220,6 @@ namespace DSPQualitySystem
         /// <summary>Lazily collect the mecha storages once the main player exists (retries after loading).</summary>
         private static void EnsureMechaStoragesExcluded()
         {
-            if (_mechaStoragesScanned)
-            {
-                return;
-            }
             try
             {
                 Player player = GameMain.mainPlayer;
@@ -229,12 +229,16 @@ namespace DSPQualitySystem
                     // main menu / loading: nothing to exclude yet, try again on the next call
                     return;
                 }
-                _mechaStoragesScanned = true;
-                AddExcludedStorage(mecha.reactorStorage);
-                AddExcludedStorage(mecha.warpStorage);
-                AddExcludedStorage(mecha.ammoStorage);
-                AddExcludedStorage(mecha.bombStorage);
-                AddExcludedStorage(mecha.fighterStorage);
+                if (ReferenceEquals(_mechaStorageOwner, player) && _mechaStorages != null)
+                {
+                    return;
+                }
+                _mechaStorageOwner = player;
+                _mechaStorages = new[]
+                {
+                    mecha.reactorStorage, mecha.warpStorage, mecha.ammoStorage,
+                    mecha.bombStorage, mecha.fighterStorage
+                };
             }
             catch (Exception e)
             {
@@ -246,11 +250,39 @@ namespace DSPQualitySystem
             }
         }
 
-        private static void AddExcludedStorage(StorageComponent storage)
+        private static bool IsMechaStorage(StorageComponent storage)
         {
-            if (storage != null && storage.id > 0)
+            StorageComponent[] excluded = _mechaStorages;
+            if (excluded == null || storage == null)
             {
-                ExcludedStorageIds.Add(storage.id);
+                return false;
+            }
+            for (int i = 0; i < excluded.Length; i++)
+            {
+                if (ReferenceEquals(excluded[i], storage))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// v0.22.0 (Q-M1): drop per-world session state on new game / save load. The mecha storage
+        /// references belong to the old world and must be recollected.
+        /// </summary>
+        public static void ResetRuntimeState()
+        {
+            try
+            {
+                _rng = null;
+                _mechaStorages = null;
+                _mechaStorageOwner = null;
+                _mechaStorageWarningLogged = false;
+                RollLogCounts.Clear();
+            }
+            catch (Exception)
+            {
             }
         }
         /// <summary>Roll a percentage chance with 0.01% resolution.</summary>

@@ -45,6 +45,10 @@ namespace DSPQualitySystem.Patches
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, null,
             new[] { typeof(PlanetFactory), typeof(int) }, null);
 
+        private static readonly MethodInfo ClampHelper = typeof(QualityMath).GetMethod("ClampByte",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, null,
+            new[] { typeof(int) }, null);
+
         private static readonly FieldInfo EntityIdField = typeof(MinerComponent).GetField("entityId",
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
 
@@ -71,9 +75,9 @@ namespace DSPQualitySystem.Patches
 
         private static IEnumerable<CodeInstruction> Transpile(List<CodeInstruction> codes)
         {
-            if (InsertIntoInt == null || Helper == null || EntityIdField == null)
+            if (InsertIntoInt == null || Helper == null || EntityIdField == null || ClampHelper == null)
             {
-                Warn("reflection lookup failed (InsertInto/Helper/entityId), miner quality disabled");
+                Warn("reflection lookup failed (InsertInto/Helper/entityId/ClampByte), miner quality disabled");
                 return codes;
             }
 
@@ -114,8 +118,18 @@ namespace DSPQualitySystem.Patches
                     new CodeInstruction(System.Reflection.Emit.OpCodes.Ldfld, EntityIdField),
                     new CodeInstruction(System.Reflection.Emit.OpCodes.Call, Helper), // level 0/1
                     new CodeInstruction(System.Reflection.Emit.OpCodes.Mul),      // total = count * level
+                    new CodeInstruction(System.Reflection.Emit.OpCodes.Call, ClampHelper),
                     new CodeInstruction(System.Reflection.Emit.OpCodes.Conv_U1)
                 };
+
+                // v0.22.0 (Q-M1): the removed ldc.i4.0 may be a branch target / exception-block
+                // boundary. Move its labels and blocks onto the first injected instruction.
+                CodeInstruction removed = codes[i - 2];
+                injected[0].labels.AddRange(removed.labels);
+                if (removed.blocks != null && removed.blocks.Count > 0)
+                {
+                    injected[0].blocks.AddRange(removed.blocks);
+                }
 
                 codes.RemoveAt(i - 2);
                 codes.InsertRange(i - 2, injected);

@@ -59,7 +59,12 @@ namespace DSPQualitySystem.Patches
                 StationStore[] store = __instance.storage;
                 if (store != null && store.Length > 0)
                 {
-                    __state = store[0].count;
+                    // v0.22.0 (Q-H5): station ticks also run on worker threads; lock the storage array
+                    // like vanilla station storage code does before snapshotting the count.
+                    lock (store)
+                    {
+                        __state = store[0].count;
+                    }
                 }
             }
             catch (Exception e)
@@ -83,13 +88,6 @@ namespace DSPQualitySystem.Patches
                     return;
                 }
 
-                int added = store[0].count - __state;
-                if (added <= 0)
-                {
-                    _noTransfer++;
-                    return;
-                }
-
                 int entityId = __instance.entityId;
                 if (entityId <= 0)
                 {
@@ -97,44 +95,55 @@ namespace DSPQualitySystem.Patches
                 }
 
                 int planetId = factory.planet.id;
-                int perItem = QualityData.MinerCollectorIncLevel(factory, entityId, added);
-                if (perItem <= 0)
+                // v0.22.0 (Q-H5): read-modify-write the station storage under its own lock.
+                lock (store)
                 {
-                    _zeroRolls++;
+                    int added = store[0].count - __state;
+                    if (added <= 0)
+                    {
+                        _noTransfer++;
+                        return;
+                    }
+
+                    int perItem = QualityData.MinerCollectorIncLevel(factory, entityId, added);
+                    if (perItem <= 0)
+                    {
+                        _zeroRolls++;
+                        if (!_firstLogged)
+                        {
+                            _firstLogged = true;
+                            Info("vein-collector quality hook active (p=" + planetId + " e=" + entityId
+                                + " added=" + added + " perItem=0: building has no points or the roll missed)");
+                        }
+                        return;
+                    }
+
+                    int before = store[0].inc;
+                    store[0].inc = QualityMath.StationIncAfterTransfer(before, added, perItem, store[0].count);
+                    _effective++;
+
                     if (!_firstLogged)
                     {
                         _firstLogged = true;
-                        Info("vein-collector quality hook active (p=" + planetId + " e=" + entityId
-                            + " added=" + added + " perItem=0: building has no points or the roll missed)");
+                        Info("vein-collector quality path active: p=" + planetId + " e=" + entityId
+                            + " added=" + added + " perItem=" + perItem
+                            + " inc=" + before + "->" + store[0].inc);
                     }
-                    return;
-                }
 
-                int before = store[0].inc;
-                store[0].inc = QualityMath.StationIncAfterTransfer(before, added, perItem, store[0].count);
-                _effective++;
+                    if (_effective % EffectiveLogEvery == 0)
+                    {
+                        Info("vein collector effective=" + _effective
+                            + " zeroRolls=" + _zeroRolls
+                            + " noTransfer=" + _noTransfer);
+                    }
 
-                if (!_firstLogged)
-                {
-                    _firstLogged = true;
-                    Info("vein-collector quality path active: p=" + planetId + " e=" + entityId
-                        + " added=" + added + " perItem=" + perItem
-                        + " inc=" + before + "->" + store[0].inc);
-                }
-
-                if (_effective % EffectiveLogEvery == 0)
-                {
-                    Info("vein collector effective=" + _effective
-                        + " zeroRolls=" + _zeroRolls
-                        + " noTransfer=" + _noTransfer);
-                }
-
-                if (QualityConfig.DevMode && _debugLogged < DebugLogLimit)
-                {
-                    _debugLogged++;
-                    Info("vein collector transfer p=" + planetId + " e=" + entityId
-                        + " added=" + added + " perItem=" + perItem
-                        + " inc=" + store[0].inc + "/" + (store[0].count * QualityMath.IncPerItemMax));
+                    if (QualityConfig.DevMode && _debugLogged < DebugLogLimit)
+                    {
+                        _debugLogged++;
+                        Info("vein collector transfer p=" + planetId + " e=" + entityId
+                            + " added=" + added + " perItem=" + perItem
+                            + " inc=" + store[0].inc + "/" + (store[0].count * QualityMath.IncPerItemMax));
+                    }
                 }
             }
             catch (Exception e)
@@ -162,6 +171,12 @@ namespace DSPQualitySystem.Patches
 
         private static void Info(string message)
         {
+            // v0.22.0 (Q-H5): release builds keep the station tick quiet; the counters are a
+            // development aid enabled only with DSPQS_DEV=1 (same policy as the orbital collector).
+            if (!QualityConfig.DevMode)
+            {
+                return;
+            }
             if (Plugin.Log != null)
             {
                 Plugin.Log.LogInfo(Tag + message);

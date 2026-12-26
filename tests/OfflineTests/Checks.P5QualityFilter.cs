@@ -112,8 +112,10 @@ namespace DSPQualitySystem.OfflineTests
             int[] outputBelts = { 13, 11, 14, 0 };
             int[] rules = { 0, 0, 0, 0 };
             int[] candidates = new int[4];
-            int count = QualityMath.PlanSplitterRoute(1001, 5, rules, portBelts, outputBelts, candidates);
-            Assert(count == 3, "three wired outputs produce three candidates");
+            Assert(QualityMath.PlanSplitterRoute(1001, 5, rules, portBelts, outputBelts, candidates) == 0,
+                "v0.22.0: no rule ports means the rule planner returns nothing");
+            int count = QualityMath.PlanSplitterFallback(rules, portBelts, outputBelts, candidates);
+            Assert(count == 3, "three wired rule-less outputs produce three fallback candidates");
             Assert(candidates[0] == 2, "vanilla order starts with output0 -> port C");
             Assert(candidates[1] == 0, "then output1 -> port A");
             Assert(candidates[2] == 3, "then output2 -> port D");
@@ -134,16 +136,15 @@ namespace DSPQualitySystem.OfflineTests
             int[] candidates = new int[4];
 
             int count = QualityMath.PlanSplitterRoute(1001, 9, rules, portBelts, outputBelts, candidates);
-            Assert(count == 4, "both rule ports plus the two rule-less ports are candidates");
+            Assert(count == 2, "only the two matching rule ports are rule candidates");
             Assert(candidates[0] == 1, "the strictest minimum (5) is tried first");
             Assert(candidates[1] == 3, "then the looser minimum (2)");
-            Assert(candidates[2] == 0 && candidates[3] == 2, "rule-less ports follow in vanilla order");
 
             // Equal minima keep the ascending port order, which keeps the routing deterministic.
             rules[1] = QualityMath.PackSplitterRule(1001, 3);
             rules[3] = QualityMath.PackSplitterRule(1001, 3);
             count = QualityMath.PlanSplitterRoute(1001, 3, rules, portBelts, outputBelts, candidates);
-            Assert(count == 4, "equal minima both qualify and the rule-less ports stay available");
+            Assert(count == 2, "equal minima both qualify (rule ports only)");
             Assert(candidates[0] == 1 && candidates[1] == 3, "equal minima keep the port order");
         }
 
@@ -157,23 +158,25 @@ namespace DSPQualitySystem.OfflineTests
             int[] candidates = new int[4];
 
             int count = QualityMath.PlanSplitterRoute(1001, 9, rules, portBelts, outputBelts, candidates);
-            Assert(count == 3, "matching rule port plus two rule-less outputs");
+            Assert(count == 1, "matching rule port is the only rule candidate");
             Assert(candidates[0] == 2, "the rule port is tried first");
-            Assert(candidates[0] != candidates[1], "the same port is never offered twice");
 
             count = QualityMath.PlanSplitterRoute(1001, 7, rules, portBelts, outputBelts, candidates);
-            Assert(count == 2, "below the minimum the rule port leaves the candidate list");
-            Assert(candidates[0] == 0, "output0 (port A) becomes the vanilla fallback");
-            Assert(candidates[1] == 1, "then output1 (port B)");
+            Assert(count == 0, "below the minimum the rule port leaves the rule candidate list");
+
+            int[] fallback = new int[4];
+            count = QualityMath.PlanSplitterFallback(rules, portBelts, outputBelts, fallback);
+            Assert(count == 2 && fallback[0] == 0 && fallback[1] == 1,
+                "the rule-less outputs become the vanilla fallback in output order");
 
             count = QualityMath.PlanSplitterRoute(2002, 9, rules, portBelts, outputBelts, candidates);
-            Assert(count == 2, "another item falls back to the rule-less outputs");
+            Assert(count == 0, "another item matches no rule port");
 
             // A rule-less port that is not wired never appears.
             outputBelts[3] = 0;
             rules[2] = 0;
-            count = QualityMath.PlanSplitterRoute(2002, 9, rules, portBelts, outputBelts, candidates);
-            Assert(count == 3, "unwired output3 never becomes a candidate");
+            count = QualityMath.PlanSplitterFallback(rules, portBelts, outputBelts, fallback);
+            Assert(count == 3, "unwired output3 never becomes a fallback candidate");
         }
 
         private static void CheckSplitterRouteRulePortNotOutput()
@@ -186,15 +189,20 @@ namespace DSPQualitySystem.OfflineTests
             int[] candidates = new int[4];
 
             int count = QualityMath.PlanSplitterRoute(1001, 9, rules, portBelts, outputBelts, candidates);
-            Assert(count == 3, "only the three outputs are candidates");
+            Assert(count == 0, "a rule on an input port is never a rule candidate");
+            int[] fallback = new int[4];
+            count = QualityMath.PlanSplitterFallback(rules, portBelts, outputBelts, fallback);
+            Assert(count == 3, "the fallback exposes the three outputs");
             for (int i = 0; i < count; i++)
             {
-                Assert(candidates[i] != 1, "the rule on the input port is never routed to");
+                Assert(fallback[i] != 1, "the rule/input port is never offered by the fallback");
             }
 
             rules[1] = 0;
             count = QualityMath.PlanSplitterRoute(1001, 9, rules, portBelts, outputBelts, candidates);
-            Assert(count == 3, "without rules the same three outputs are used");
+            Assert(count == 0, "without rules the rule planner still returns nothing");
+            count = QualityMath.PlanSplitterFallback(rules, portBelts, outputBelts, fallback);
+            Assert(count == 3, "the fallback still uses the same three outputs");
         }
 
         private static void CheckSplitterRouteSaturated()

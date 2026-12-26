@@ -72,8 +72,8 @@ namespace DSPQualitySystem.OfflineTests
             Assert(QualityConfigText.CountLegacyKeys(parsed.Keys) == 3,
                 "cfg gate: 3 legacy keys expected, got " + QualityConfigText.CountLegacyKeys(parsed.Keys));
             Assert(QualityConfigText.IsPlayerKeySet(QualityConfigText.PlayerKeys),
-                "cfg gate: the canonical 16 keys are already clean");
-            Assert(QualityConfigText.PlayerKeys.Length == 16, "cfg gate: exactly 16 player keys expected");
+                "cfg gate: the canonical 20 keys are already clean");
+            Assert(QualityConfigText.PlayerKeys.Length == 20, "cfg gate: exactly 20 player keys expected");
             List<string> extra = new List<string>(QualityConfigText.PlayerKeys);
             extra.Add("enabled");
             Assert(!QualityConfigText.IsPlayerKeySet(extra), "cfg gate: one extra key means rewrite");
@@ -126,9 +126,17 @@ namespace DSPQualitySystem.OfflineTests
                 }
             }
 
-            Assert(keyLines.Count == 16, "cfg text: expected 16 key lines, got " + keyLines.Count);
+            Assert(keyLines.Count == 20, "cfg text: expected 20 key lines, got " + keyLines.Count);
             Dictionary<string, string> rebuilt = QualityConfigText.ParseKeyValues(clean);
-            Assert(QualityConfigText.IsPlayerKeySet(rebuilt.Keys), "cfg text: rebuilt key set must be the 16 player keys");
+            Assert(QualityConfigText.IsPlayerKeySet(rebuilt.Keys), "cfg text: rebuilt key set must be the 20 player keys");
+            Assert(string.Equals(rebuilt["sprayUsesPreset"], "balanced", StringComparison.Ordinal),
+                "cfg text: sprayUsesPreset default must be balanced");
+            Assert(string.Equals(rebuilt["qualityCurve"], "smooth", StringComparison.Ordinal),
+                "cfg text: qualityCurve default must be smooth");
+            Assert(string.Equals(rebuilt["consumePriorityMode"], "auto", StringComparison.Ordinal),
+                "cfg text: consumePriorityMode default must be auto");
+            Assert(string.Equals(rebuilt["consumePriorityHotkey"], "LeftAlt+Q", StringComparison.Ordinal),
+                "cfg text: consumePriorityHotkey default must be LeftAlt+Q");
             Assert(!rebuilt.ContainsKey("enabled"), "cfg text: legacy 'enabled' must be dropped");
             Assert(!rebuilt.ContainsKey("debugProbes"), "cfg text: legacy 'debugProbes' must be dropped");
             Assert(!rebuilt.ContainsKey("tenPointHaloColor"), "cfg text: legacy 'tenPointHaloColor' must be dropped");
@@ -156,15 +164,17 @@ namespace DSPQualitySystem.OfflineTests
             Assert(clean.Contains("｜隔离-背包建筑分格"), "cfg text: preamble must be joined to the first key with the ｜ separator");
             Assert(!clean.Contains("==="), "cfg text: no ASCII === separator may appear in the comments");
             Assert(!clean.Contains("---"), "cfg text: no ASCII --- separator may appear in the comments");
-            Assert(CountOccurrences(clean, "本文件只开放 16 个玩家开关") == 1,
+            Assert(CountOccurrences(clean, "本文件只开放 20 个玩家开关") == 1,
                 "cfg text: the preamble must appear exactly once (not glued onto every key)");
+            Assert(clean.Contains("增产剂喷涂次数档位"), "cfg text: spray preset description expected");
+            Assert(clean.Contains("品质曲线：smooth"), "cfg text: curve description expected");
             Assert(clean.Contains("# Setting type: Boolean"), "cfg text: BepInEx-style type line expected");
             Assert(clean.Contains("# Default value: true"), "cfg text: BepInEx-style default line expected");
 
             // building from no values at all must fall back to the table defaults
             string defaults = QualityConfigText.BuildCfgText("0.15.0", null);
             Dictionary<string, string> fromDefaults = QualityConfigText.ParseKeyValues(defaults);
-            Assert(QualityConfigText.IsPlayerKeySet(fromDefaults.Keys), "cfg text: null values still yield the 16 keys");
+            Assert(QualityConfigText.IsPlayerKeySet(fromDefaults.Keys), "cfg text: null values still yield the 20 keys");
             Assert(string.Equals(fromDefaults["itemQualityBadgeStyle"], "number", StringComparison.Ordinal),
                 "cfg text: null values fall back to the table default");
             Assert(string.Equals(fromDefaults["tenPointHaloSpin"], "1", StringComparison.Ordinal),

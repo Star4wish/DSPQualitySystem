@@ -13,6 +13,10 @@ namespace DSPQualitySystem.Patches
             Quaternion viewRotation = camera.transform.rotation;
             Color color = HaloColor;
             color.a = pulse;
+            // v0.22.0 (Q-H6): one shared material for every ring. Color is per-frame uniform, so
+            // set it once instead of once per instance (the old per-instance new Material() leaked
+            // up to 256 native materials and cost a property lookup per ring per frame).
+            ApplyColor(_materialTemplate, color);
             for (int i = 0; i < selected; i++)
             {
                 int index = _selected[i];
@@ -28,7 +32,6 @@ namespace DSPQualitySystem.Patches
                 instance.go.transform.rotation = viewRotation * Quaternion.Euler(0f, 0f, spin);
                 float diameter = Radii[index] * 2f;
                 instance.go.transform.localScale = new Vector3(diameter, diameter, diameter);
-                ApplyColor(instance.material, color);
                 instance.renderer.enabled = true;
                 _visible++;
             }
@@ -152,8 +155,8 @@ namespace DSPQualitySystem.Patches
             var filter = go.AddComponent<MeshFilter>();
             filter.sharedMesh = _quadMesh;
             var renderer = go.AddComponent<MeshRenderer>();
-            var material = new Material(_materialTemplate);
-            material.name = "DSPQualitySystem.HaloInstance";
+            // v0.22.0 (Q-H6): share the template material (never instantiate per ring).
+            Material material = _materialTemplate;
             renderer.sharedMaterial = material;
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows = false;

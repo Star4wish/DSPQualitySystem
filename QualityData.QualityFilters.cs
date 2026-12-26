@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace DSPQualitySystem
 {
@@ -100,8 +102,11 @@ namespace DSPQualitySystem
                     Array.Copy(sorterMin, mins, sorterMin.Length);
                 }
 
+                // v0.22.0 (Q-C3): publish the two arrays before the capacity that mirrors them.
+                Thread.MemoryBarrier();
                 splitterRules = rules;
                 sorterMin = mins;
+                Thread.MemoryBarrier();
                 capacity = next;
             }
 
@@ -159,7 +164,12 @@ namespace DSPQualitySystem
             }
         }
 
-        private static readonly Dictionary<int, PlanetFilterTable> filterTables = new Dictionary<int, PlanetFilterTable>();
+        /// <summary>
+        /// v0.22.0 (Q-C3): ConcurrentDictionary. The old Dictionary was read by the async splitter /
+        /// sorter worker threads while the UI thread wrote rules and the tidier removed tables.
+        /// </summary>
+        private static readonly ConcurrentDictionary<int, PlanetFilterTable> filterTables =
+            new ConcurrentDictionary<int, PlanetFilterTable>();
 
         /// <summary>Total number of live rules (splitter ports + sorters) across all planets.</summary>
         private static int filterRuleTotal;
@@ -179,12 +189,13 @@ namespace DSPQualitySystem
         /// </summary>
         internal static PlanetFilterTable FiltersForRead(int planetId)
         {
-            if (filterRuleTotal <= 0)
+            if (Volatile.Read(ref filterRuleTotal) <= 0)
             {
                 return null;
             }
 
-            if (cachedFilterTable != null && cachedFilterPlanetId == planetId && cachedFilterEpoch == filterEpoch)
+            int epoch = Volatile.Read(ref filterEpoch);
+            if (cachedFilterTable != null && cachedFilterPlanetId == planetId && cachedFilterEpoch == epoch)
             {
                 return cachedFilterTable;
             }
@@ -194,20 +205,20 @@ namespace DSPQualitySystem
 
             cachedFilterPlanetId = planetId;
             cachedFilterTable = table;
-            cachedFilterEpoch = filterEpoch;
+            cachedFilterEpoch = epoch;
             return table;
         }
 
         /// <summary>True when at least one splitter port or sorter rule exists anywhere.</summary>
         internal static bool HasAnyFilterRules
         {
-            get { return filterRuleTotal > 0; }
+            get { return Volatile.Read(ref filterRuleTotal) > 0; }
         }
 
         /// <summary>Total number of live rules, for diagnostics.</summary>
         internal static int TotalFilterRuleCount
         {
-            get { return filterRuleTotal; }
+            get { return Volatile.Read(ref filterRuleTotal); }
         }
 
         // ------------------------------------------------------------------ splitter rules
@@ -268,9 +279,34 @@ namespace DSPQualitySystem
             int sanitized = QualityMath.PackSplitterRule(
                 QualityMath.SplitterRuleItem(packed), QualityMath.SplitterRuleMin(packed));
 
-            PlanetFilterTable table = GetOrCreateFilterTable(planetId);
-            table.EnsureCapacity(entityId);
+            // v0.22.0 (Q-C3): never create an empty table just to clear a rule. Clearing a
+            // nonexistent rule is the hot path of every sorter/splitter dismantle.
+            PlanetFilterTable table;
+            bool exists = filterTables.TryGetValue(planetId, out table) && table != null;
+            if (!exists)
+            {
+                if (sanitized == QualityMath.SplitterRuleNone)
+                {
+                    return;
+                }
+                table = GetOrCreateFilterTable(planetId);
+            }
+
+            if (sanitized != QualityMath.SplitterRuleNone)
+            {
+                table.EnsureCapacity(entityId);
+            }
+
             int index = entityId * QualityMath.SplitterPortCount + port;
+            if (index >= table.splitterRules.Length)
+            {
+                if (sanitized == QualityMath.SplitterRuleNone)
+                {
+                    return;
+                }
+                table.EnsureCapacity(entityId);
+            }
+
             int old = table.splitterRules[index];
             if (old == sanitized)
             {
@@ -281,12 +317,12 @@ namespace DSPQualitySystem
             if (old == QualityMath.SplitterRuleNone && sanitized != QualityMath.SplitterRuleNone)
             {
                 table.splitterRuleCount++;
-                filterRuleTotal++;
+                Interlocked.Increment(ref filterRuleTotal);
             }
             else if (old != QualityMath.SplitterRuleNone && sanitized == QualityMath.SplitterRuleNone)
             {
                 table.splitterRuleCount--;
-                filterRuleTotal--;
+                Interlocked.Decrement(ref filterRuleTotal);
             }
 
             TouchFilters();
@@ -314,7 +350,7 @@ namespace DSPQualitySystem
                 {
                     table.splitterRules[index + port] = QualityMath.SplitterRuleNone;
                     table.splitterRuleCount--;
-                    filterRuleTotal--;
+                    Interlocked.Decrement(ref filterRuleTotal);
                 }
             }
 
@@ -358,8 +394,32 @@ namespace DSPQualitySystem
 
             int sanitized = QualityMath.ClampQualityPoints(minPoints);
 
-            PlanetFilterTable table = GetOrCreateFilterTable(planetId);
-            table.EnsureCapacity(entityId);
+            // v0.22.0 (Q-C3): ClearSorterMin -> SetSorterMin(...,0) must not create a table.
+            PlanetFilterTable table;
+            bool exists = filterTables.TryGetValue(planetId, out table) && table != null;
+            if (!exists)
+            {
+                if (sanitized == QualityMath.SorterMinNone)
+                {
+                    return;
+                }
+                table = GetOrCreateFilterTable(planetId);
+            }
+
+            if (sanitized != QualityMath.SorterMinNone)
+            {
+                table.EnsureCapacity(entityId);
+            }
+
+            if (entityId >= table.sorterMin.Length)
+            {
+                if (sanitized == QualityMath.SorterMinNone)
+                {
+                    return;
+                }
+                table.EnsureCapacity(entityId);
+            }
+
             int old = table.sorterMin[entityId];
             if (old == sanitized)
             {
@@ -370,12 +430,12 @@ namespace DSPQualitySystem
             if (old == QualityMath.SorterMinNone && sanitized != QualityMath.SorterMinNone)
             {
                 table.sorterRuleCount++;
-                filterRuleTotal++;
+                Interlocked.Increment(ref filterRuleTotal);
             }
             else if (old != QualityMath.SorterMinNone && sanitized == QualityMath.SorterMinNone)
             {
                 table.sorterRuleCount--;
-                filterRuleTotal--;
+                Interlocked.Decrement(ref filterRuleTotal);
             }
 
             TouchFilters();
@@ -409,14 +469,13 @@ namespace DSPQualitySystem
                 return;
             }
 
-            filterRuleTotal -= table.splitterRuleCount;
-            filterRuleTotal -= table.sorterRuleCount;
-            if (filterRuleTotal < 0)
+            Interlocked.Add(ref filterRuleTotal, -(table.splitterRuleCount + table.sorterRuleCount));
+            if (Volatile.Read(ref filterRuleTotal) < 0)
             {
-                filterRuleTotal = 0;
+                Interlocked.Exchange(ref filterRuleTotal, 0);
             }
 
-            filterTables.Remove(planetId);
+            filterTables.TryRemove(planetId, out _);
             TouchFilters();
             if (cachedFilterPlanetId == planetId)
             {
@@ -428,7 +487,7 @@ namespace DSPQualitySystem
         internal static void ClearAllFilters()
         {
             filterTables.Clear();
-            filterRuleTotal = 0;
+            Interlocked.Exchange(ref filterRuleTotal, 0);
             cachedFilterTable = null;
             cachedFilterPlanetId = 0;
             TouchFilters();
@@ -483,7 +542,7 @@ namespace DSPQualitySystem
         /// <summary>Bump the cache epoch so worker-thread readers re-validate immediately.</summary>
         private static void TouchFilters()
         {
-            filterEpoch++;
+            Interlocked.Increment(ref filterEpoch);
         }
 
         /// <summary>Release an empty table so a cleared planet costs no memory.</summary>
@@ -491,7 +550,7 @@ namespace DSPQualitySystem
         {
             if (table.splitterRuleCount == 0 && table.sorterRuleCount == 0)
             {
-                filterTables.Remove(planetId);
+                filterTables.TryRemove(planetId, out _);
                 TouchFilters();
             }
         }

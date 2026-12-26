@@ -19,7 +19,7 @@ DSPQualitySystem/                 ← 源码包根目录（dist\DSPQualitySystem
 ├─ Patches/                    ← 42 个 .cs 文件 / 45 个 Harmony 补丁类（21 特性类 + 24 手工类；v0.20.1 新增 P0_OrbitalCollector.cs / P1_ConstructionGuard.cs / P8_OrbitalRingCompat.cs）
 ├─ Save/                       ← 存档尾块编解码、legacy 迁移
 ├─ Diag/                       ← 启动自检（StartupAudit）
-├─ tests/                      ← 离线测试（net10.0，89 checks，无需游戏）
+├─ tests/                      ← 离线测试（net10.0，97 checks，无需游戏）
 ├─ tools/                      ← 打包脚本（package.ps1 / pack-r2modman.ps1 / pack-r2modman.py）+ tools\r2\（R2 元数据/图标）+ nuget-local（离线包）+ unity-refs（Unity 引用）
 ├─ README.md / DEVLOG.md / TESTLOG.md  ← 玩家说明 / 开发日志 / 实机测试记录（篇幅较大）
 └─ nuget.config                ← 指向 tools\nuget-local 的离线还原配置
@@ -30,12 +30,12 @@ DSPQualitySystem/                 ← 源码包根目录（dist\DSPQualitySystem
 | 项 | 值 |
 |---|---|
 | MOD 版本 | v0.20.1（`DSPQualitySystem.csproj` `<Version>0.20.1</Version>`） |
-| 插件 DLL | **`321,536` B** / SHA256 `F28530A1972A3BFB3D70B649F15A20DA8E9DF97C72FE386F6CEEC3F7196ECECA` / `2026-11-21` 构建 |
-| 离线测试 | **89 checks**，`ALL PASS (89 checks)` |
+| 插件 DLL | **`367,104` B** / SHA256 `825423C24DA5DC0719629C6FA0A26F4439B6B06FF0F8083D077EB1048F8ABD27` / `2026-12-26` 构建 |
+| 离线测试 | **97 checks**，`ALL PASS (97 checks)` |
 | 启动自检 | `patchedMethods=19`（特性类计数口径）；补丁统计（v0.20.1）：42 个补丁 .cs / 45 个补丁类，其中 v0.20.1 新增 `P1_ConstructionGuard`（1 prefix）、`P0_OrbitalCollector`（1 特性类 prefix/postfix）、`P8_OrbitalRingCompat`（2 条反射安装） |
-| 手动发布包 | `dist\DSPQualitySystem-0.20.0.zip`（体积与 SHA256 以打包后 `Get-FileHash` 为准） |
-| R2 发布包 | `dist\DSPQualitySystem-0.20.0-r2modman.zip`（体积与 SHA256 以打包后 `Get-FileHash` 为准） |
-| 源码包 | `dist\DSPQualitySystem-0.20.0-source.zip`（根目录 `DSPQualitySystem/`；本文件就在包内，因此体积与 SHA256 同样以打包后为准，不在表内自引用） |
+| 手动发布包 | `dist\DSPQualitySystem-0.21.0.zip`（体积与 SHA256 以打包后 `Get-FileHash` 为准） |
+| R2 发布包 | `dist\DSPQualitySystem-0.21.0-r2modman.zip`（体积与 SHA256 以打包后 `Get-FileHash` 为准） |
+| 源码包 | `dist\DSPQualitySystem-0.21.0-source.zip`（根目录 `DSPQualitySystem/`；本文件就在包内，因此体积与 SHA256 同样以打包后为准，不在表内自引用） |
 
 v0.20.1 关键变更（详见 DEVLOG §27.36 / TESTLOG「v0.20.1 离线 + 实机验证」）：
 

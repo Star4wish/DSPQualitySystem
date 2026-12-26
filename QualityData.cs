@@ -1,139 +1,24 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace DSPQualitySystem
 {
     /// <summary>
-    /// Per-planet quality storage (spec section 2.1). Arrays are indexed by entityId and
-    /// grow together with PlanetFactory.entityPool. Quality levels are 0..kIncLevelMax.
-    /// </summary>
-    public class PlanetQuality
-    {
-        public int planetId;
-
-        /// <summary>Quality points baked into a placed building (0..10).</summary>
-        public byte[] buildingInc = new byte[0];
-
-        /// <summary>Accumulated quality points waiting to be attached to products.</summary>
-        public int[] poolInc = new int[0];
-
-        /// <summary>Number of products those pool points belong to.</summary>
-        public int[] poolCount = new int[0];
-
-        /// <summary>Quality of the material set currently loaded into a machine (0..10, -1 = unset).</summary>
-        public short[] inputLevel = new short[0];
-
-        /// <summary>Quality predicted for a batch that may start this tick (-1 = none).</summary>
-        public short[] pendingLevel = new short[0];
-
-        /// <summary>AssemblerComponent.replicating snapshot taken before the current tick (0/1).</summary>
-        public byte[] wasReplicating = new byte[0];
-
-        /// <summary>Snapshot of AssemblerComponent.produced, 4 slots per entity (entityId*4+slot).</summary>
-        public int[] prevProduced = new int[0];
-
-        /// <summary>
-        /// v0.16.0: product items taken out of a machine since the previous assembler tick.
-        /// PlanetFactory.PickFrom decrements AssemblerComponent.produced, so the net delta of that
-        /// array is "produced - picked"; counting the picks separately restores the real production
-        /// amount and keeps the quality pool from starving (see QualityMath.ProducedDelta).
-        /// </summary>
-        public int[] pickedSinceTick = new int[0];
-
-        /// <summary>
-        /// v0.13.0 (C-1): vanilla grid count of a storage container before the quality bonus was
-        /// applied (0 = the container has never been seen by the storage-grid rule, or it is not a
-        /// storage container at all). Never persisted as a structure field, only used in memory to
-        /// restore the vanilla shape before the save writer and to recompute the bonus.
-        /// </summary>
-        public int[] storageBase = new int[0];
-
-        /// <summary>
-        /// v0.20.0 (issue 4): guards <see cref="EnsureCapacity"/> and the pool counters against the
-        /// game's parallel factory ticks (`GameLogic._assembler_parallel` / `_miner_parallel` run the
-        /// same planet's components on several worker threads). Without it two concurrent
-        /// EnsureCapacity calls could copy into two different arrays and silently drop the points the
-        /// other thread had just written.
-        /// </summary>
-        internal readonly object SyncRoot = new object();
-
-        public int Capacity
-        {
-            get { return buildingInc.Length; }
-        }
-
-        public void EnsureCapacity(int capacity)
-        {
-            if (capacity <= buildingInc.Length)
-            {
-                return;
-            }
-
-            lock (SyncRoot)
-            {
-                // Re-check inside the lock: another worker may have grown the arrays meanwhile.
-                if (capacity <= buildingInc.Length)
-                {
-                    return;
-                }
-
-                int newCapacity = buildingInc.Length < 64 ? 64 : buildingInc.Length * 2;
-                if (newCapacity < capacity)
-                {
-                    newCapacity = capacity;
-                }
-
-                int previousLevelLength = inputLevel == null ? 0 : inputLevel.Length;
-                buildingInc = Grow(buildingInc, newCapacity);
-                poolInc = Grow(poolInc, newCapacity);
-                poolCount = Grow(poolCount, newCapacity);
-                inputLevel = Grow(inputLevel, newCapacity);
-                // -1: "no batch observed yet"; 0 is a valid quality level.
-                for (int i = previousLevelLength; i < inputLevel.Length; i++)
-                {
-                    inputLevel[i] = -1;
-                }
-
-                int previousPendingLength = pendingLevel == null ? 0 : pendingLevel.Length;
-                pendingLevel = Grow(pendingLevel, newCapacity);
-                for (int i = previousPendingLength; i < pendingLevel.Length; i++)
-                {
-                    pendingLevel[i] = -1;
-                }
-                wasReplicating = Grow(wasReplicating, newCapacity);
-                storageBase = Grow(storageBase, newCapacity);
-                pickedSinceTick = Grow(pickedSinceTick, newCapacity);
-
-                int previousProducedLength = prevProduced == null ? 0 : prevProduced.Length;
-                prevProduced = Grow(prevProduced, newCapacity * QualityData.ProducedSlots);
-                // -1 means "not observed yet": the first postfix call records a baseline instead
-                // of counting a save-loaded produced[] buffer as fresh production.
-                for (int i = previousProducedLength; i < prevProduced.Length; i++)
-                {
-                    prevProduced[i] = -1;
-                }
-            }
-        }
-
-        private static T[] Grow<T>(T[] source, int length)
-        {
-            var target = new T[length];
-            if (source != null && source.Length > 0)
-            {
-                System.Array.Copy(source, target, source.Length);
-            }
-            return target;
-        }
-    }
-
-    /// <summary>
     /// Global registry of per-planet quality data. M0 keeps the data structures and the
     /// pool arithmetic; the patch sites that feed them arrive in M1/M2.
+    ///
+    /// v0.22.0 (Q-C2 / Q-C7 / Q-C8):
+    ///   * EnsureCapacity is in QualityData.Structure.cs (game-free, offline-testable) and publishes
+    ///     the capacity only after all arrays are built; the fast path reads a volatile capacity.
+    ///   * Get/GetOrCreate read the generation BEFORE the dictionary lookup and cache that generation,
+    ///     so a concurrent ClearAll/RemovePlanet can only cause a harmless cache miss.
+    ///   * prebuildInc uses a per-planet composite key ((long)planetId << 32 | (uint)prebuildId) and
+    ///     is persisted by QualitySave.
+    ///   * ClearAll / RemovePlanet / ClearEntity also drop the matching recycler accounting.
     /// </summary>
     public static partial class QualityData
     {
-        public const int ProducedSlots = 4;
-
         /// <summary>
         /// v0.12.1 hardening: sanity ceiling for an entity id handed in by a component. A real
         /// factory entity pool stays far below this, but a dummy/pooled component can carry a
@@ -145,21 +30,23 @@ namespace DSPQualitySystem
 
         public static readonly ConcurrentDictionary<int, PlanetQuality> planets =
             new ConcurrentDictionary<int, PlanetQuality>();
-        public static readonly Dictionary<int, byte> prebuildInc = new Dictionary<int, byte>();
+
+        /// <summary>
+        /// v0.22.0 (Q-C7): pending building points keyed by the per-planet composite key
+        /// ((long)planetId << 32 | (uint)prebuildId). prebuildId is per planet, so the old
+        /// prebuildId-only dictionary cross-talked between planets. ConcurrentDictionary because
+        /// the instant-build / construction patches can run on worker threads.
+        /// </summary>
+        public static readonly ConcurrentDictionary<long, byte> prebuildInc =
+            new ConcurrentDictionary<long, byte>();
 
         // Hot path cache: patches resolve the planet once per factory tick thousands of times.
         //
         // v0.20.0 (issue 4): the cache used to be a single static (planetId, PlanetQuality) pair
-        // written without any synchronisation. `GameLogic._assembler_parallel` / `_miner_parallel`
-        // call these accessors from several worker threads, so two threads could interleave the two
-        // stores and leave the pair permanently inconsistent (planetId = A, object = B). From then
-        // on every building/quality lookup of planet A read planet B's arrays, i.e. 0 points for all
-        // miners/assemblers until the next save load called ClearAll()/InvalidateCache() - exactly
-        // the reported "quality miners randomly stop producing quality items, reload fixes it".
-        // The cache is thread-local now, and a global generation counter drops every thread's entry
-        // when the registry is cleared (new game / save load / planet removal).
-        private static volatile int _generation;
-        private static int _generationCounter;
+        // written without any synchronisation. v0.22.0: generation reads/writes use
+        // Thread.VolatileRead/Interlocked.Increment so the thread-local cache can never be paired
+        // with a stale registry snapshot (Q-C2).
+        private static int _generation;
 
         [System.ThreadStatic] private static int _cachedPlanetId;
         [System.ThreadStatic] private static int _cachedGeneration;
@@ -167,16 +54,14 @@ namespace DSPQualitySystem
 
         private static void InvalidateCache()
         {
-            // Bump first: threads that read the new generation after their generation check simply
-            // miss the cache once and reload from the (already updated) registry.
-            _generationCounter++;
-            _generation = _generationCounter;
+            Interlocked.Increment(ref _generation);
         }
 
         public static PlanetQuality Get(int planetId)
         {
+            int generation = Volatile.Read(ref _generation);
             PlanetQuality cached = _cached;
-            if (cached != null && _cachedPlanetId == planetId && _cachedGeneration == _generation)
+            if (cached != null && _cachedPlanetId == planetId && _cachedGeneration == generation)
             {
                 return cached;
             }
@@ -184,22 +69,23 @@ namespace DSPQualitySystem
             PlanetQuality quality;
             planets.TryGetValue(planetId, out quality);
             _cachedPlanetId = planetId;
-            _cachedGeneration = _generation;
+            _cachedGeneration = generation;
             _cached = quality;
             return quality;
         }
 
         public static PlanetQuality GetOrCreate(int planetId)
         {
+            int generation = Volatile.Read(ref _generation);
             PlanetQuality cached = _cached;
-            if (cached != null && _cachedPlanetId == planetId && _cachedGeneration == _generation)
+            if (cached != null && _cachedPlanetId == planetId && _cachedGeneration == generation)
             {
                 return cached;
             }
 
             PlanetQuality quality = planets.GetOrAdd(planetId, CreatePlanetQuality);
             _cachedPlanetId = planetId;
-            _cachedGeneration = _generation;
+            _cachedGeneration = generation;
             _cached = quality;
             return quality;
         }
@@ -224,6 +110,8 @@ namespace DSPQualitySystem
             planets.TryRemove(planetId, out removed);
             // v0.16.1 (C-2 / C-3): the filter side tables live next to the planet data.
             ClearFiltersForPlanet(planetId);
+            // v0.22.0 (Q-C8): drop the recycler ledger of this planet too.
+            ClearRecyclerPlanet(planetId);
             InvalidateCache();
         }
 
@@ -232,17 +120,24 @@ namespace DSPQualitySystem
             planets.Clear();
             prebuildInc.Clear();
             ClearAllFilters();
+            // v0.22.0 (Q-C8): recycler accounts are per-world state and must not survive a new game.
+            ClearAllRecyclers();
             InvalidateCache();
         }
 
         public static byte GetBuildingInc(int planetId, int entityId)
         {
             PlanetQuality quality = Get(planetId);
-            if (quality == null || entityId < 0 || entityId >= quality.buildingInc.Length)
+            if (quality == null || entityId < 0 || entityId >= quality.Capacity)
             {
                 return 0;
             }
-            return quality.buildingInc[entityId];
+            byte[] values = quality.buildingInc;
+            if (entityId >= values.Length)
+            {
+                return 0;
+            }
+            return values[entityId];
         }
 
         public static void SetBuildingInc(int planetId, int entityId, byte inc)
@@ -265,11 +160,16 @@ namespace DSPQualitySystem
         public static short GetInputLevel(int planetId, int entityId)
         {
             PlanetQuality quality = Get(planetId);
-            if (quality == null || entityId < 0 || entityId >= quality.inputLevel.Length)
+            if (quality == null || entityId < 0 || entityId >= quality.Capacity)
             {
                 return -1;
             }
-            return quality.inputLevel[entityId];
+            short[] values = quality.inputLevel;
+            if (entityId >= values.Length)
+            {
+                return -1;
+            }
+            return values[entityId];
         }
 
         public static void SetInputLevel(int planetId, int entityId, short level)
@@ -294,6 +194,10 @@ namespace DSPQualitySystem
             quality.EnsureCapacity(entityId + 1);
             lock (quality.SyncRoot)
             {
+                if (entityId >= quality.poolInc.Length || entityId >= quality.poolCount.Length)
+                {
+                    return;
+                }
                 int newInc;
                 int newCount;
                 QualityMath.AddPool(quality.poolInc[entityId], quality.poolCount[entityId], incPoints,
@@ -307,13 +211,17 @@ namespace DSPQualitySystem
         public static int TakeOneProductInc(int planetId, int entityId)
         {
             PlanetQuality quality = Get(planetId);
-            if (quality == null || entityId < 0 || entityId >= quality.poolCount.Length)
+            if (quality == null || entityId < 0 || entityId >= quality.Capacity)
             {
                 return 0;
             }
 
             lock (quality.SyncRoot)
             {
+                if (entityId >= quality.poolInc.Length || entityId >= quality.poolCount.Length)
+                {
+                    return 0;
+                }
                 int newInc;
                 int newCount;
                 int perItem = QualityMath.TakeOne(quality.poolInc[entityId], quality.poolCount[entityId],
@@ -321,6 +229,39 @@ namespace DSPQualitySystem
                 quality.poolInc[entityId] = newInc;
                 quality.poolCount[entityId] = newCount;
                 return perItem;
+            }
+        }
+
+        /// <summary>
+        /// v0.22.0 (Q-C7): same as TakeOneProductInc but reports whether the pool actually held a
+        /// product. The fractionator ship hook needs to know if a point/count was consumed even
+        /// when the per-item points are 0 (a 0-point product must still be put back when the belt
+        /// refuses the insert). Locking is shared with the pool writers.
+        /// </summary>
+        public static bool TryTakeOneProductInc(int planetId, int entityId, out int inc)
+        {
+            inc = 0;
+            PlanetQuality quality = Get(planetId);
+            if (quality == null || entityId < 0 || entityId >= quality.Capacity)
+            {
+                return false;
+            }
+
+            lock (quality.SyncRoot)
+            {
+                if (entityId >= quality.poolInc.Length || entityId >= quality.poolCount.Length)
+                {
+                    return false;
+                }
+                int newInc;
+                int newCount;
+                int perItem = QualityMath.TakeOne(quality.poolInc[entityId], quality.poolCount[entityId],
+                    Cargo.kIncLevelMax, out newInc, out newCount);
+                bool took = quality.poolCount[entityId] > 0;
+                quality.poolInc[entityId] = newInc;
+                quality.poolCount[entityId] = newCount;
+                inc = perItem;
+                return took;
             }
         }
 
@@ -374,12 +315,16 @@ namespace DSPQualitySystem
         public static int GetPoolInc(int planetId, int entityId)
         {
             PlanetQuality quality = Get(planetId);
-            if (quality == null || entityId < 0 || entityId >= quality.poolInc.Length)
+            if (quality == null || entityId < 0 || entityId >= quality.Capacity)
             {
                 return 0;
             }
             lock (quality.SyncRoot)
             {
+                if (entityId >= quality.poolInc.Length)
+                {
+                    return 0;
+                }
                 return quality.poolInc[entityId];
             }
         }
@@ -387,44 +332,43 @@ namespace DSPQualitySystem
         public static int GetPoolCount(int planetId, int entityId)
         {
             PlanetQuality quality = Get(planetId);
-            if (quality == null || entityId < 0 || entityId >= quality.poolCount.Length)
+            if (quality == null || entityId < 0 || entityId >= quality.Capacity)
             {
                 return 0;
             }
             lock (quality.SyncRoot)
             {
+                if (entityId >= quality.poolCount.Length)
+                {
+                    return 0;
+                }
                 return quality.poolCount[entityId];
             }
         }
 
-        /// <summary>Snapshot of AssemblerComponent.produced used by the M1 delta accounting.</summary>
-        public static int GetPrevProduced(int planetId, int entityId, int slot)
+        /// <summary>
+        /// v0.22.0 (Q-H4): atomic (poolInc, poolCount) snapshot under one lock. The sorter filter
+        /// used to call GetPoolInc and GetPoolCount separately, so a pool write between the two
+        /// reads could mix two different generations of the pool.
+        /// </summary>
+        public static bool GetPoolSnapshot(int planetId, int entityId, out int poolInc, out int poolCount)
         {
+            poolInc = 0;
+            poolCount = 0;
             PlanetQuality quality = Get(planetId);
-            if (quality == null || entityId < 0 || slot < 0 || slot >= ProducedSlots)
+            if (quality == null || entityId < 0 || entityId >= quality.Capacity)
             {
-                return -1;
+                return false;
             }
-            int index = entityId * ProducedSlots + slot;
-            if (index >= quality.prevProduced.Length)
+            lock (quality.SyncRoot)
             {
-                return -1;
-            }
-            return quality.prevProduced[index];
-        }
-
-        public static void SetPrevProduced(int planetId, int entityId, int slot, int value)
-        {
-            if (entityId < 0 || entityId > MaxEntityId || slot < 0 || slot >= ProducedSlots)
-            {
-                return;
-            }
-            PlanetQuality quality = GetOrCreate(planetId);
-            quality.EnsureCapacity(entityId + 1);
-            int index = entityId * ProducedSlots + slot;
-            if (index < quality.prevProduced.Length)
-            {
-                quality.prevProduced[index] = value;
+                if (entityId >= quality.poolInc.Length || entityId >= quality.poolCount.Length)
+                {
+                    return false;
+                }
+                poolInc = quality.poolInc[entityId];
+                poolCount = quality.poolCount[entityId];
+                return true;
             }
         }
 
@@ -433,6 +377,9 @@ namespace DSPQualitySystem
         /// postfix adds these back to the produced[] delta so production is counted even when picks
         /// and production happen between the same two ticks (the 增产 extra products are the case
         /// where that used to zero out the quality pool).
+        ///
+        /// v0.22.0 (Q-H1): lock-free hot path (Interlocked on the array element). The old
+        /// lock(SyncRoot) round trip made every assembler tick serialise on one planet-wide lock.
         /// </summary>
         public static void NoteProductPicked(int planetId, int entityId)
         {
@@ -441,13 +388,14 @@ namespace DSPQualitySystem
                 return;
             }
             PlanetQuality quality = GetOrCreate(planetId);
-            quality.EnsureCapacity(entityId + 1);
-            lock (quality.SyncRoot)
+            if (entityId >= quality.Capacity)
             {
-                if (entityId < quality.pickedSinceTick.Length && quality.pickedSinceTick[entityId] < int.MaxValue)
-                {
-                    quality.pickedSinceTick[entityId]++;
-                }
+                quality.EnsureCapacity(entityId + 1);
+            }
+            int[] picks = quality.pickedSinceTick;
+            if (entityId < picks.Length)
+            {
+                Interlocked.Increment(ref picks[entityId]);
             }
         }
 
@@ -455,26 +403,31 @@ namespace DSPQualitySystem
         public static int ConsumeProductPicked(int planetId, int entityId)
         {
             PlanetQuality quality = Get(planetId);
-            if (quality == null || entityId < 0 || entityId >= quality.pickedSinceTick.Length)
+            if (quality == null || entityId < 0 || entityId >= quality.Capacity)
             {
                 return 0;
             }
-            lock (quality.SyncRoot)
+            int[] picks = quality.pickedSinceTick;
+            if (entityId >= picks.Length)
             {
-                int picks = quality.pickedSinceTick[entityId];
-                quality.pickedSinceTick[entityId] = 0;
-                return picks;
+                return 0;
             }
+            return Interlocked.Exchange(ref picks[entityId], 0);
         }
 
         public static short GetPendingLevel(int planetId, int entityId)
         {
             PlanetQuality quality = Get(planetId);
-            if (quality == null || entityId < 0 || entityId >= quality.pendingLevel.Length)
+            if (quality == null || entityId < 0 || entityId >= quality.Capacity)
             {
                 return -1;
             }
-            return quality.pendingLevel[entityId];
+            short[] values = quality.pendingLevel;
+            if (entityId >= values.Length)
+            {
+                return -1;
+            }
+            return values[entityId];
         }
 
         public static void SetPendingLevel(int planetId, int entityId, short level)
@@ -491,11 +444,16 @@ namespace DSPQualitySystem
         public static byte GetWasReplicating(int planetId, int entityId)
         {
             PlanetQuality quality = Get(planetId);
-            if (quality == null || entityId < 0 || entityId >= quality.wasReplicating.Length)
+            if (quality == null || entityId < 0 || entityId >= quality.Capacity)
             {
                 return 0;
             }
-            return quality.wasReplicating[entityId];
+            byte[] values = quality.wasReplicating;
+            if (entityId >= values.Length)
+            {
+                return 0;
+            }
+            return values[entityId];
         }
 
         public static void SetWasReplicating(int planetId, int entityId, byte value)
@@ -513,47 +471,115 @@ namespace DSPQualitySystem
         /// M2: remember the quality points of the hand item that paid for prebuildId. The value
         /// survives until PlanetFactory.AddEntityDataWithComponents turns the prebuild into an
         /// entity (or until the player cancels the prebuild).
+        ///
+        /// v0.22.0 (Q-C7): the key is ((long)planetId << 32) | (uint)prebuildId because prebuild
+        /// ids are per planet.
         /// </summary>
-        public static void SetPrebuildInc(int prebuildId, int perItem)
+        public static void SetPrebuildInc(int planetId, int prebuildId, int perItem)
         {
-            if (prebuildId <= 0)
+            if (prebuildId <= 0 || planetId < 0)
             {
                 return;
             }
+            long key = PrebuildKey(planetId, prebuildId);
             if (perItem <= 0)
             {
-                prebuildInc.Remove(prebuildId);
+                prebuildInc.TryRemove(key, out _);
                 return;
             }
             if (perItem > Cargo.kIncLevelMax)
             {
                 perItem = Cargo.kIncLevelMax;
             }
-            prebuildInc[prebuildId] = (byte)perItem;
+            prebuildInc[key] = (byte)perItem;
         }
 
         /// <summary>M2: read and consume the pending points of prebuildId (0 when absent).</summary>
-        public static int TakePrebuildInc(int prebuildId)
+        public static int TakePrebuildInc(int planetId, int prebuildId)
         {
-            if (prebuildId <= 0)
+            if (prebuildId <= 0 || planetId < 0)
             {
                 return 0;
             }
             byte inc;
-            if (!prebuildInc.TryGetValue(prebuildId, out inc))
+            if (!prebuildInc.TryRemove(PrebuildKey(planetId, prebuildId), out inc))
             {
                 return 0;
             }
-            prebuildInc.Remove(prebuildId);
             return inc;
         }
 
-        /// <summary>M2: drop pending points when a prebuild is removed before it becomes an entity.</summary>
-        public static void ClearPrebuild(int prebuildId)
+        /// <summary>v0.22.0 (Q-H6): non-consuming peek used while a new entity is being created.</summary>
+        public static int GetPrebuildInc(int planetId, int prebuildId)
         {
-            if (prebuildId > 0)
+            if (prebuildId <= 0 || planetId < 0)
             {
-                prebuildInc.Remove(prebuildId);
+                return 0;
+            }
+            byte inc;
+            return prebuildInc.TryGetValue(PrebuildKey(planetId, prebuildId), out inc) ? inc : 0;
+        }
+
+        /// <summary>M2: drop pending points when a prebuild is removed before it becomes an entity.</summary>
+        public static void ClearPrebuild(int planetId, int prebuildId)
+        {
+            if (prebuildId > 0 && planetId >= 0)
+            {
+                prebuildInc.TryRemove(PrebuildKey(planetId, prebuildId), out _);
+            }
+        }
+
+        /// <summary>M2: snapshot for the save writer (deterministic order).</summary>
+        public static List<KeyValuePair<long, byte>> SnapshotPrebuildInc()
+        {
+            var list = new List<KeyValuePair<long, byte>>(prebuildInc);
+            list.Sort(delegate(KeyValuePair<long, byte> a, KeyValuePair<long, byte> b)
+            {
+                return a.Key.CompareTo(b.Key);
+            });
+            return list;
+        }
+
+        /// <summary>M2: drop every pending prebuild (new game / load / save snapshot).</summary>
+        public static void ClearAllPrebuilds()
+        {
+            prebuildInc.Clear();
+        }
+
+        /// <summary>
+        /// v0.22.0 (Q-H5): a machine changed recipe. Drop the product pool plus the batch/quality
+        /// bookkeeping but KEEP buildingInc (the building itself keeps its quality points).
+        /// </summary>
+        public static void ClearMachineQuality(int planetId, int entityId)
+        {
+            if (planetId < 0 || entityId <= 0 || entityId > MaxEntityId)
+            {
+                return;
+            }
+            ClearPool(planetId, entityId);
+            PlanetQuality quality = Get(planetId);
+            if (quality == null || entityId >= quality.Capacity)
+            {
+                return;
+            }
+            lock (quality.SyncRoot)
+            {
+                if (entityId < quality.inputLevel.Length)
+                {
+                    quality.inputLevel[entityId] = -1;
+                }
+                if (entityId < quality.pendingLevel.Length)
+                {
+                    quality.pendingLevel[entityId] = -1;
+                }
+                if (entityId < quality.wasReplicating.Length)
+                {
+                    quality.wasReplicating[entityId] = 0;
+                }
+                if (entityId < quality.pickedSinceTick.Length)
+                {
+                    quality.pickedSinceTick[entityId] = 0;
+                }
             }
         }
 
@@ -675,6 +701,8 @@ namespace DSPQualitySystem
             }
             // v0.16.1 (C-2 / C-3): drop this entity's splitter output rules / sorter threshold.
             ClearFilterEntity(planetId, entityId);
+            // v0.22.0 (Q-C8): drop the recycler account when a pool id is freed/reused.
+            ClearRecyclerState(planetId, entityId);
             if (entityId < quality.poolCount.Length)
             {
                 quality.poolInc[entityId] = 0;
@@ -683,14 +711,6 @@ namespace DSPQualitySystem
             if (entityId < quality.pickedSinceTick.Length)
             {
                 quality.pickedSinceTick[entityId] = 0;
-            }
-            if (entityId * ProducedSlots < quality.prevProduced.Length)
-            {
-                for (int slot = 0; slot < ProducedSlots; slot++)
-                {
-                    // -1: next owner of this entityId starts a fresh baseline.
-                    quality.prevProduced[entityId * ProducedSlots + slot] = -1;
-                }
             }
         }
     }

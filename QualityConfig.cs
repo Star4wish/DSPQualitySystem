@@ -85,20 +85,30 @@ namespace DSPQualitySystem
     {
         public const string EnvVar = "DSPQS_DEV";
 
+        /// <summary>
+        /// v0.22.0 (Q-H1): read the environment ONCE at startup. Value is consulted hundreds of
+        /// thousands of times per second by the factory hot paths; Environment.GetEnvironmentVariable
+        /// does a native lookup every call. The env var is a launch-time developer switch, not a
+        /// runtime toggle.
+        /// </summary>
+        private static readonly bool Cached = Read();
+
+        private static bool Read()
+        {
+            try
+            {
+                return string.Equals(Environment.GetEnvironmentVariable(EnvVar), "1",
+                    StringComparison.Ordinal);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         public bool Value
         {
-            get
-            {
-                try
-                {
-                    return string.Equals(Environment.GetEnvironmentVariable(EnvVar), "1",
-                        StringComparison.Ordinal);
-                }
-                catch (Exception)
-                {
-                    return false;
-                }
-            }
+            get { return Cached; }
         }
     }
 
@@ -161,6 +171,8 @@ namespace DSPQualitySystem
         /// substation) scale their connect distance and cover radius with the shared per-point curve,
         /// exactly like the power generation bonus. Internal constant: the published cfg keeps its 16 keys.</summary>
         public const bool PowerRangeBonusValue = true;
+        /// <summary>v0.22.0 (§3.3e): planetary shield generators get more charge rate / shield cap.</summary>
+        public const bool ShieldBonusValue = true;
 
         /// <summary>True when a building's quality points are refunded on dismantle (was giveDismantleInc).</summary>
         public static readonly QualityFixedBool GiveDismantleInc = new QualityFixedBool(GiveDismantleIncValue);
@@ -203,6 +215,9 @@ namespace DSPQualitySystem
         public static readonly QualityFixedBool PowerRangeBonus =
             new QualityFixedBool(PowerRangeBonusValue);
 
+        /// <summary>True when planetary shield generators get a quality bonus (charge rate + shield cap).</summary>
+        public static readonly QualityFixedBool ShieldBonus = new QualityFixedBool(ShieldBonusValue);
+
         /// <summary>Master switch (was the enabled cfg key). Always true since v0.15.0.</summary>
         public static readonly QualityFixedBool Enabled = new QualityFixedBool(EnabledValue);
         public static readonly QualityFixedInt IncPerPoint = new QualityFixedInt(IncPerPointValue);
@@ -244,6 +259,12 @@ namespace DSPQualitySystem
         public static OptionEntry<bool> PowerGenBonus;
         public static OptionEntry<bool> LauncherSpeedBonus;
         public static OptionEntry<bool> SprayerIncBonus;
+
+        // v0.22.0 (§3.3a/b/d): spray preset, curve style, consume-priority mode/hotkey.
+        public static OptionEntry<string> SprayUsesPreset;
+        public static OptionEntry<string> QualityCurve;
+        public static OptionEntry<string> ConsumePriorityMode;
+        public static OptionEntry<string> ConsumePriorityHotkey;
 
         // v0.14.0 (P6): per-item quality badges on item icons. Pure display: nothing is saved.
         public static OptionEntry<bool> ItemQualityBadges;
@@ -290,6 +311,14 @@ namespace DSPQualitySystem
                 QualityConfigText.DescriptionOf("launcherSpeedBonus")), "launcherSpeedBonus", 80);
             SprayerIncBonus = Present(quality.BindBool("sprayerIncBonus", true,
                 QualityConfigText.DescriptionOf("sprayerIncBonus")), "sprayerIncBonus", 90);
+            SprayUsesPreset = Present(quality.BindString("sprayUsesPreset", "balanced",
+                QualityConfigText.DescriptionOf("sprayUsesPreset")), "sprayUsesPreset", 92);
+            QualityCurve = Present(quality.BindString("qualityCurve", "smooth",
+                QualityConfigText.DescriptionOf("qualityCurve")), "qualityCurve", 94);
+            ConsumePriorityMode = Present(quality.BindString("consumePriorityMode", "auto",
+                QualityConfigText.DescriptionOf("consumePriorityMode")), "consumePriorityMode", 96);
+            ConsumePriorityHotkey = Present(quality.BindString("consumePriorityHotkey", "LeftAlt+Q",
+                QualityConfigText.DescriptionOf("consumePriorityHotkey")), "consumePriorityHotkey", 98);
 
             // ---- visualisation ----
             ItemQualityBadges = Present(quality.BindBool("itemQualityBadges", true,
@@ -308,6 +337,9 @@ namespace DSPQualitySystem
                 QualityConfigText.DescriptionOf("tenPointHaloSpin")), "tenPointHaloSpin", 160);
 
             MigrateCfgLayout(mod.Config);
+            // The curve table is a static in QualityMath (hot path); publish the configured style
+            // after the migration may have rewritten the value.
+            QualityMath.UseSmoothCurve = QualityCurveIsSmooth;
         }
 
         /// <summary>
@@ -427,6 +459,10 @@ namespace DSPQualitySystem
                 case "powerGenBonus": ApplyBool(PowerGenBonus, raw); break;
                 case "launcherSpeedBonus": ApplyBool(LauncherSpeedBonus, raw); break;
                 case "sprayerIncBonus": ApplyBool(SprayerIncBonus, raw); break;
+                case "sprayUsesPreset": ApplyString(SprayUsesPreset, raw); break;
+                case "qualityCurve": ApplyString(QualityCurve, raw); break;
+                case "consumePriorityMode": ApplyString(ConsumePriorityMode, raw); break;
+                case "consumePriorityHotkey": ApplyString(ConsumePriorityHotkey, raw); break;
                 case "itemQualityBadges": ApplyBool(ItemQualityBadges, raw); break;
                 case "itemQualityBadgeStyle": ApplyString(ItemQualityBadgeStyle, raw); break;
                 case "itemQualityBadgeMinPoints": ApplyInt(ItemQualityBadgeMinPoints, raw); break;
@@ -492,6 +528,10 @@ namespace DSPQualitySystem
                 case "powerGenBonus": return FormatBool(PowerGenBonus.Value);
                 case "launcherSpeedBonus": return FormatBool(LauncherSpeedBonus.Value);
                 case "sprayerIncBonus": return FormatBool(SprayerIncBonus.Value);
+                case "sprayUsesPreset": return SprayUsesPreset.Value ?? QualitySprayPreset.Default;
+                case "qualityCurve": return QualityCurve.Value ?? "smooth";
+                case "consumePriorityMode": return ConsumePriorityMode.Value ?? "auto";
+                case "consumePriorityHotkey": return ConsumePriorityHotkey.Value ?? "LeftAlt+Q";
                 case "itemQualityBadges": return FormatBool(ItemQualityBadges.Value);
                 case "itemQualityBadgeStyle": return ItemQualityBadgeStyle.Value ?? string.Empty;
                 case "itemQualityBadgeMinPoints": return ItemQualityBadgeMinPoints.Value.ToString(
@@ -861,6 +901,55 @@ namespace DSPQualitySystem
             {
                 return QualityMath.BadgeStyleNormalized(
                     ItemQualityBadgeStyle == null ? null : ItemQualityBadgeStyle.Value);
+            }
+        }
+
+        /// <summary>v0.22.0 (§3.3a): normalized spray-use preset (vanilla / balanced / hardcore).</summary>
+        public static string SprayUsesPresetNormalized
+        {
+            get { return QualitySprayPreset.Normalize(SprayUsesPreset == null ? null : SprayUsesPreset.Value); }
+        }
+
+        /// <summary>v0.22.0 (§3.3b): true = smooth curve, false = the classic 0/2.5/.../100 curve.</summary>
+        public static bool QualityCurveIsSmooth
+        {
+            get
+            {
+                string s = QualityCurve == null ? null : QualityCurve.Value;
+                if (s == null)
+                {
+                    return true;
+                }
+                return !string.Equals(s.Trim(), "classic", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        /// <summary>v0.22.0 (§3.3d): auto / high / low / zero.</summary>
+        public static string ConsumePriorityModeNormalized
+        {
+            get
+            {
+                string s = ConsumePriorityMode == null ? null : ConsumePriorityMode.Value;
+                if (string.IsNullOrEmpty(s))
+                {
+                    return "auto";
+                }
+                s = s.Trim().ToLowerInvariant();
+                if (s == "high" || s == "low" || s == "zero")
+                {
+                    return s;
+                }
+                return "auto";
+            }
+        }
+
+        /// <summary>v0.22.0 (§3.3d): configured hotkey text, e.g. "LeftAlt+Q".</summary>
+        public static string ConsumePriorityHotkeyText
+        {
+            get
+            {
+                string s = ConsumePriorityHotkey == null ? null : ConsumePriorityHotkey.Value;
+                return string.IsNullOrEmpty(s) ? "LeftAlt+Q" : s.Trim();
             }
         }
 

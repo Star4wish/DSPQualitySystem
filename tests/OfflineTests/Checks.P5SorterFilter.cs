@@ -65,20 +65,21 @@ namespace DSPQualitySystem.OfflineTests
                 "distance marker must land on index 4 with cargo id 7, got count=" + count
                 + " id=" + (count > 0 ? ids[0] : -1) + " marker=" + (count > 0 ? markers[0] : -1));
 
-            // Two cargos inside one long window, decoded in belt order.
+            // Two cargos inside one long window, decoded in belt order. v0.22.0 (Q-C4): a decoded
+            // marker consumes 6 bytes, so the second cargo starts at index 6 (not 5).
             Array.Clear(buffer, 0, buffer.Length);
             buffer[0] = 250;
             PutCargoId(buffer, 0, 101);
-            buffer[5] = 250;
-            PutCargoId(buffer, 5, 202);
-            count = QualityMath.DecodeBeltWindow(buffer, 64, 0, 10, ids, markers);
+            buffer[6] = 250;
+            PutCargoId(buffer, 6, 202);
+            count = QualityMath.DecodeBeltWindow(buffer, 64, 0, 12, ids, markers);
             Assert(count == 2, "two markers must decode two cargos, got " + count);
             Assert(ids[0] == 101 && ids[1] == 202, "cargos keep belt order");
-            Assert(markers[0] == 0 && markers[1] == 5, "marker indexes follow belt order");
+            Assert(markers[0] == 0 && markers[1] == 6, "marker indexes follow belt order");
 
-            // The same window shifted by five bytes only sees the second cargo.
-            count = QualityMath.DecodeBeltWindow(buffer, 64, 5, 5, ids, markers);
-            Assert(count == 1 && ids[0] == 202 && markers[0] == 5,
+            // The same window shifted by six bytes only sees the second cargo.
+            count = QualityMath.DecodeBeltWindow(buffer, 64, 6, 5, ids, markers);
+            Assert(count == 1 && ids[0] == 202 && markers[0] == 6,
                 "shifted window must only see the second cargo, got " + count);
 
             // Index clamps: negative -> 0, past the end -> bufferLength - 1, end clamps to bufferLength.
@@ -86,11 +87,27 @@ namespace DSPQualitySystem.OfflineTests
             Assert(count == 1 && ids[0] == 101, "negative index must clamp to 0, got " + count);
             count = QualityMath.DecodeBeltWindow(buffer, 64, 99, 5, ids, markers);
             Assert(count == 0, "index past the buffer length must clamp to an empty byte, got " + count);
-            // Vanilla clamps the start to bufferLength - 1, so a marker there is decoded even though
-            // its four payload bytes sit past the end: the decoder must mirror that quirk.
-            count = QualityMath.DecodeBeltWindow(buffer, 6, 99, 5, ids, markers);
-            Assert(count == 1 && ids[0] == 202 && markers[0] == 5,
-                "clamped index on a marker still decodes like vanilla, got " + count);
+
+            // v0.22.0 (Q-C4): byte 255 jumps 5 bytes backwards. The old i++ re-decoded the same
+            // marker forever; the new decoder lands on the marker and advances 6 bytes.
+            Array.Clear(buffer, 0, buffer.Length);
+            buffer[5] = 255;
+            buffer[0] = 250;
+            PutCargoId(buffer, 0, 77);
+            count = QualityMath.DecodeBeltWindow(buffer, 32, 5, 10, ids, markers);
+            Assert(count == 1 && ids[0] == 77 && markers[0] == 0,
+                "255 back-jump must decode the jumped-to marker once, got " + count);
+
+            // A marker whose four id bytes would pass the end of the buffer is a clean break, not
+            // an IndexOutOfRangeException (the 255 jump may also land negative).
+            byte[] edge = new byte[6];
+            edge[5] = 250;
+            count = QualityMath.DecodeBeltWindow(edge, 6, 99, 5, ids, markers);
+            Assert(count == 0, "marker without payload bytes must not decode, got " + count);
+            byte[] negative = new byte[8];
+            negative[0] = 255;
+            count = QualityMath.DecodeBeltWindow(negative, 8, 0, 5, ids, markers);
+            Assert(count == 0, "negative jump must break without throwing, got " + count);
             Assert(QualityMath.DecodeBeltWindow(buffer, 64, 0, 0, ids, markers) == 0,
                 "zero length window must decode nothing");
             Assert(QualityMath.DecodeBeltWindow(buffer, 64, 0, 5, new int[0], new int[0]) == 0,

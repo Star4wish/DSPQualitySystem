@@ -67,7 +67,12 @@ namespace DSPQualitySystem.Patches
                 }
 
                 int entityId = system.assemblerPool[assemblerId].entityId;
-                if (entityId <= 0 || __instance.entityMutexs == null
+                // v0.22.0 (§1 / MolecularHub): entityId 0 is a valid "free slot" component (the
+                // hub's 8 assembler slots all have entityId 0 and are identified by assemblerId).
+                // Vanilla PickFrom locks entityMutexs[0] and takes the product; rejecting <= 0
+                // here made a sorter see an empty machine. QualityData can key index 0 too, so
+                // the pooled quality still rides along.
+                if (entityId < 0 || __instance.entityMutexs == null
                     || entityId >= __instance.entityMutexs.Length)
                 {
                     __result = 0;

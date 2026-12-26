@@ -4,14 +4,25 @@
 
 | 项目 | 内容 |
 |---|---|
-| 适用版本 | **v0.20.1** |
-| 代码基线 | `C:\XCM\DSP MOD\DSPQualitySystem\`（`Plugin.cs` 中 `VERSION = "0.20.0"`；`DSPQualitySystem.csproj` 为 `0.20.0` / `0.20.1.0` / `0.20.1.0`） |
-| 游戏 / 运行时 | Dyson Sphere Program **0.10.35**；BepInEx **5.4.x**（`BepInEx.Core 5.4.21`）；.NET Framework **4.7.2** |
-| 插件标识 | GUID `dsp.qualitysystem`，配置段 `[quality]`，配置文件 `BepInEx\config\dsp.qualitysystem.cfg` |
-| 交付形态 | 单个 `DSPQualitySystem.dll`（v0.20.1：`321,536` 字节，SHA256 `F28530A1972A3BFB3D70B649F15A20DA8E9DF97C72FE386F6CEEC3F7196ECECA`，`2026-11-21` 构建） |
-| 文档范围 | 只描述 v0.20.1 的现状；v0.20.1 的四项修复（基站守卫 / 星环兼容 / 轨道采集器 / 品质数据线程安全）见 DEVLOG §27.36 与 TESTLOG「v0.20.1 离线 + 实机验证」 |
+| 适用版本 | **v0.21.0**（含本轮 Q-C/Q-H/Q-M 修复 + §3.3 UX 增强；版本号按任务要求保持 0.21.0） |
+| 代码基线 | `C:\XCM\DSP MOD\DSPQualitySystem\`（`Plugin.cs` 中 `VERSION = "0.21.0"`；`DSPQualitySystem.csproj` 为 `0.21.0` / `0.21.0.0`） |
+| 游戏 / 运行时 | Dyson Sphere Program **0.10.35**；BepInEx **5.4.17** + DSPCore **0.2.0**；.NET Framework **4.7.2** |
+| 插件标识 | GUID `dsp.qualitysystem`，配置段 `[quality]`，配置文件 `BepInEx\config\dsp.qualitysystem.cfg`（20 键） |
+| 交付形态 | 单个 `DSPQualitySystem.dll`（Release：`367,104` 字节，SHA256 `825423C24DA5DC0719629C6FA0A26F4439B6B06FF0F8083D077EB1048F8ABD27`；离线测试 97 checks） |
+| 文档范围 | 正文为 v0.20.1 设计基线；v0.21.0 框架迁移见迁移说明，本轮修复见下方「v0.22.0 施工单落地摘要」 |
 
 > **核对约定**：文中 `asm:NNNNN` 指反编译参考 `C:\WorkWork\DSP MOD\_analysis\quality-system\asm_full.cs` 的行号；`文件.cs:NN` 指当前源码行号。凡本文与代码不一致之处，**以代码为准**。
+
+> **v0.22.0 施工单落地摘要（实际按 0.21.0 版本号交付）**：
+> - **线程/环境**：`QualityEnv` 改 `[ThreadStatic]`；`P0_Env` 对 `FactorySystem.GameTick` / `PowerSystem.GameTick` / `CargoTraffic.SpraycoaterGameTick` 与 `GameLogic._*_parallel` 全加 Prefix+Finalizer；`AssemblerComponent.InternalUpdate` 通过 `productRegister/consumeRegister` 反查星球（`QualityEnv.EnterFromRegisters`）。
+> - **数据**：`PlanetQuality.EnsureCapacity` 移入 `QualityData.Structure.cs`（全部数组先构造、MemoryBarrier、`volatile`/`Interlocked` 发布）；`pickedSinceTick` 无锁；`Get/GetOrCreate` 先读代次；`prebuildInc` 改 `ConcurrentDictionary<long,byte>` 复合键 `((long)planetId<<32)|(uint)prebuildId` 并根级 `prebuilds` 持久化。
+> - **过滤/分流/分拣**：`filterTables` → `ConcurrentDictionary`；空清除不建表；`DecodeBeltWindow` `i+=6` + 越界保护；`PlanSplitterRoute` 只返回规则口、普通口由 `PlanSplitterFallback` 负责；`TryMoveVanilla` 按 `path.id` 有序双锁；分拣器筛选箱保留 `filter`、回传 `takenInc`；`FilterAssembler` 原子读池；`ejector.id<=0`。
+> - **建造/喷涂/回收**：多格扣取抽为 `QualityMath.TakeBestGrids`（瞬建循环扣足 need、`isPlayerInventory`、Finalizer）；喷涂写点改传 `(sprayedInc, incAbility, entityId, CargoTraffic)` 并按整叠加 `+stack`；回收机仅空罐换品牌、不再清 `extraIncCount`、`lock(path.buffer)` 精确抓取、禁纯原矿。
+> - **存档**：`SaveGuard` 以 galaxySeed 硬校验（改名仅 Info）；`BuildDocument` 用 `planets ∪ filters ∪ recyclers` 并集；`ImportSidecar` 异常清半加载态；`JsonLite` 容器限深 64。
+> - **UX**：新增 `sprayUsesPreset`（默认 balanced 4/8/16）、`qualityCurve`（默认 smooth，保留 classic）、`consumePriorityMode`/`consumePriorityHotkey`（Alt+Q，三档 + HUD）；`P9_WindowQualityBadges` 七个建筑窗口标题品质条 + 悬停 `[品质 N/10]`；物流塔槽位平均品质角标；`P9_RemainingBonuses` 分拣器/配送器速度、行星护盾平均品质收益。
+> - **补丁/探针**：`P0_Assembler` Prefix `__state` 按 `produced.Length` 动态求和（移除 `prevProduced` 4 槽）；`P0_Fractionator` 对 `fracFluidInputMax==0` 放行；`P5_PowerRange` 迁 `NewNodeComponent` prefix + 主线程 `Tick`；`P5_TenPointHalo` 共享材质；`P6_ItemQualityBadges` 可热开 + Shutdown 销毁；`P8_OrbitalRingCompat` 编译开放委托 + 锁字典；`JsonLite`/`ConstructionGuard`/Probes 全部加 DevMode/限深/去刷屏门控。
+> - **数据契约（MolecularHub 反射）**：`QualityRules.RollCycleQuality(int,int,int)` / `(int,int,int,bool)`、`QualityData.GetBuildingInc(int,int)`、`QualityMath.SpeedFactorFor(int,bool,float,float)`、`QualityMath.SpeedBonusFrom(int)` 重载保持不变；`P0_PickFrom` 允许 `entityId==0`（枢纽 8 槽的游离组件），不会再被 `entityId<=0` 早退拦掉。
+> - **启动自检（实机前修正）**：`StartupAudit` 的 `TakeTailItems(ref,ref,out,bool)`、`UpdateSplitter/UpdateSplitterAsync(ref)`、`UIItemPicker.Popup`、`UISplitterWindow.OnCircleFilterClick` 期望值修正；实机启动 `[Audit]` 告警数为 0，`startup report complete`。实机验收见 `docs\实机验收报告-20261226.md`。
 
 ---
 
@@ -23,7 +34,7 @@
 
 - 喷涂机、建筑自身品质、矿机（含大型采矿机站点）产出、拆除返还四条路径产生品质点数；
 - 点数沿原版 inc 通道在原料 → 产物 → 建筑 → 物品之间传递；
-- 建筑点数再驱动八类性能加成（速度、充电、研究、射速、发电、发射、喷涂、供电范围）；
+- 建筑点数再驱动十类性能加成（速度、充电、研究、射速、发电、发射、喷涂、供电范围、分拣器/配送器速度、行星护盾充能与上限）；
 - 四向分流器输出口与分拣器可按"物品 + 最低品质点数"过滤，把高品质货物分流到指定线路（两个入口都复用原版物品选取器）；
 - 视觉层用物品角标与 10 点建筑光环把点数显示出来。
 
@@ -33,11 +44,12 @@
 
 | 依赖 | 版本 / 说明 |
 |---|---|
-| BepInEx | 5.4.x，`BepInEx.Core 5.4.21`（`PrivateAssets=all`） |
+| BepInEx | 5.4.17（直接引用游戏目录 `BepInEx\core\BepInEx.dll`，`Private=false`） |
+| DSPCore | **0.2.0**（`refs\DSPCore.dll` 开发期编译引用，`Private=false`）；配置/本地化/生命周期/存档/补丁托管均走 DSPCore |
 | GameLibs | `DysonSphereProgram.GameLibs 0.10.35.29088-r.0`（`ExcludeAssets=runtime`） |
 | 运行时框架 | .NET Framework 4.7.2（`net472`），`Microsoft.NETFramework.ReferenceAssemblies 1.0.2` |
 | Unity 引用 | 优先取游戏目录 `DSPGAME_Data\Managed\UnityEngine*.dll`，缺失时回退 `tools\unity-refs` |
-| 不需要 | DSPModSave、LDBTool（存档尾块自己实现） |
+| 不需要 | CommonAPI、LDBTool、DSPModSave（存档由 DSPCore `.dspcore` 侧车托管） |
 
 ### 1.3 设计约束
 
@@ -243,17 +255,17 @@
 
 - 配置文件：`BepInEx\config\dsp.qualitysystem.cfg`，节 `[quality]`；
 - **cfg 内注释为中文**：每个键上方的说明文字取自 `cfg.Bind` 的中文描述（唯一来源是 `QualityConfigText.PlayerEntries`，由 `QualityConfigText.DescriptionOf(key)` 提供），玩家打开 `BepInEx\config\dsp.qualitysystem.cfg` 即可读懂每个键的作用，无需查文档；
-- **旧 cfg 自愈 + 清理旧键（一次性）**：启动时用 `QualityConfigText.ParseKeyValues` 读出文件全部 `key = value`；若键集合 **≠ 16 个玩家键**（缺键、多键、旧版本残留键都算；判据只看键集合，不看注释文本——旧版英文布局必然携带旧键，因此必然触发重写），则整份覆盖重写：
-  - 重写为 **16 键中文文件**（`QualityConfigText.BuildCfgText(version, values)`，UTF-8 无 BOM）；
-  - 玩家在这 16 键上**已有的取值全部保留**（按类型重新解析后写入 live entry，解析失败回落默认值，且不写 BepInEx 的 orphan 列表）；
+- **旧 cfg 自愈 + 清理旧键（一次性）**：启动时用 `QualityConfigText.ParseKeyValues` 读出文件全部 `key = value`；若键集合 **≠ 20 个玩家键**（缺键、多键、旧版本残留键都算；判据只看键集合，不看注释文本——旧版英文布局必然携带旧键，因此必然触发重写），则整份覆盖重写：
+  - 重写为 **20 键中文文件**（`QualityConfigText.BuildCfgText(version, values)`，UTF-8 无 BOM；v0.22.0 起新增 `sprayUsesPreset` / `qualityCurve` / `consumePriorityMode` / `consumePriorityHotkey`）；
+  - 玩家在这 20 键上**已有的取值全部保留**（按类型重新解析后写入 live entry，解析失败回落默认值，且不写 BepInEx 的 orphan 列表）；
   - 已删除功能的旧键（`incPerPoint`、`debugProbes`、`blueprintQuality`、`storageQualityGrids*`、`splitterQualityPriority` 等）**全部丢弃**，并清除 BepInEx 内存里的 orphan 条目，之后保存也不会被写回；
-  - 日志：`[QSystem][config] rewrote cfg with cleaned Chinese layout (16 keys, dropped N legacy keys)`（N = `QualityConfigText.CountLegacyKeys` 统计的旧键个数）；
+  - 日志：`[QSystem][config] rewrote cfg with cleaned Chinese layout (20 keys, dropped N legacy keys)`（N = `QualityConfigText.CountLegacyKeys` 统计的旧键个数）；
 - **二次启动不重写**：文件已合格（键集合匹配）立即返回，内容不再变化；BepInEx 自身可能刷新文件时间戳，属正常现象；
 - 运行时通过 `QualityConfig` 属性读取（`ConfigEntry.Value` 热读），但**补丁注册与渲染器安装发生在启动时**，因此修改配置后需重启游戏生效；
-- 只有 **16 个玩家键**会被写入 cfg；其余参数均为内置常量，不出现在配置文件中（见 §3.3）；
+- 只有 **20 个玩家键**会被写入 cfg；其余参数均为内置常量，不出现在配置文件中（见 §3.3）；
 - 旧版本遗留的已废弃键会被 BepInEx 保留但**不再被读取**，可直接删除。
 
-### 3.2 玩家配置（16 键）
+### 3.2 玩家配置（20 键）
 
 | 键 | 默认值 | 中文名 | 作用 |
 |---|---|---|---|
@@ -658,7 +670,7 @@ v0.11.10 及更早把品质数据写在 `BepInEx\config\DSPQualitySystem\saves\<
 - 位置：`tests\OfflineTests\`（独立 csproj，主工程通过 `<Compile Remove="tests\**" />` 排除）；
 - 只链接纯逻辑代码（`QualityMath*`、`QualityData*`、`QualityRules`、`Save\*`），**不需要游戏**；
 - 运行：`tests\run-tests.ps1` → `dotnet run --project tests\OfflineTests\OfflineTests.csproj -c Release`；
-- 当前规模：**88 条实际执行的 `Check(...)` 调用**（v0.19.2；输出 `ALL PASS (88 checks)`；`Program.cs` 中搜 `Check(` 会多出几处命中，来自函数定义与辅助重载），输出 `[TEST] <name> ... PASS/FAIL`，结束打印 `ALL PASS (<n> checks)` 或 `FAILURES: n`；
+- 当前规模：**97 条实际执行的 `Check(...)` 调用**（v0.22.0 修复批次；输出 `ALL PASS (97 checks)`；`Program.cs` 中搜 `Check(` 会多出几处命中，来自函数定义与辅助重载），输出 `[TEST] <name> ... PASS/FAIL`，结束打印 `ALL PASS (<n> checks)` 或 `FAILURES: n`；
 - 用例分文件：`Checks.P3/P4*/P5*/SaveBlob/CfgText` 为旧域；v0.16.x 新增 `Checks.P5Miner.cs`（大型采矿机站点差量）、`Checks.P5Fix.cs`（产物净增量补偿与立即建造取整）、`Checks.P5QualityFilter.cs`（分流器规则打包/路由/兜底）、`Checks.SplitterFilter.cs`（逐口规则与分拣器阈值的持久化往返）；v0.17.0 新增消费窗口/收据（`ConsumeWindowActive`/`ReceiptPerItem`/`PreferBindingValue`/`ReceiptItemMatches`）与背包路径建造绑定、选取器页脚控件模型的用例；v0.17.1 新增 6 条过滤回归（`PerItemPoints` 整栈/单件换算、规则口拒收低品质、脏 `outFilter` 不泄漏到规则口、未命中只走无规则口、分拣器窗口按每件点数选货/拒取、阈值 0 与原版等价）；v0.18.0 新增 4 条（曲线升品概率表、曲线掷骰形状、矿机必中、补付每件点数换算）；v0.19.0 新增 `Checks.P7Recycler.cs`（4 组：每 4 点 = 1 次喷涂次数的换算与账号余数、低于阈值的整叠原样放行、满槽停止回收与有空间后恢复、`recyclers` 节点 `{"e","p","c"}` 往返与旧 `"o"` 字段忽略）；v0.19.1 新增 `Checks.V0191.cs`（`QualityMath.BatchInputLevel` 的四舍五入、负投入/0 除数、钳到 `maxLevel`）与 `Checks.P6SprayUses.cs`（喷涂次数分级表 0–10 全表与分段边界），86 → **94 checks**；**v0.19.2 撤回 `Checks.P6SprayUses.cs` 的那 6 条喷涂次数分级 checks（随该功能的分级逻辑一并回滚），并从 `Checks.V0191.cs` 移除对应的分级表断言，94 − 6 = 88**，新增的 `P6_FilterCopy` 魔数块编解码与 `P5_SorterFilter` 的 storageId 映射用例在离线侧只覆盖纯逻辑部分。
 
 | 覆盖域 | 代表用例 |
@@ -674,7 +686,8 @@ v0.11.10 及更早把品质数据写在 `BepInEx\config\DSPQualitySystem\saves\<
 | 视觉数学 | 光环半径/像素/alpha/自转、标记样式解析、角标点数/可见性/样式/色档 |
 | 品质回收机（v0.19.0） | 每 4 点 = 1 次喷涂次数与账号余数、10 点 = 2 次 + 余 2、单件低于阈值整叠放行、满槽停止回收、`recyclers` 节点 `{"e","p","c"}` 往返与旧 `"o"` 字段忽略、旧档缺 key 视为空 |
 | 批次点数（v0.19.1 / v0.19.2） | `BatchInputLevel(incServed, served, maxLevel)` 四舍五入：`29/5→6`、`10/4→3`、`7/2→4`、`9/4→2`、`0/1→0`、负投入与 `served<=0` 归 0、结果钳到 `maxLevel`；**v0.19.2 起喷涂次数分级表那组断言随功能回滚撤出，合计 94 → 88 checks** |
-| 配置文本 | `CheckCfgText`：16 键布局、旧键计数与丢弃、已有取值保留、中文注释存在、`null` 值回落默认、键名大小写不敏感、缺键/多键均触发重写 |
+| 配置文本 | `CheckCfgText`：20 键布局（含 `sprayUsesPreset=balanced` / `qualityCurve=smooth` / `consumePriorityMode=auto` / `consumePriorityHotkey=LeftAlt+Q` 默认值）、旧键计数与丢弃、已有取值保留、中文注释存在、`null` 值回落默认、键名大小写不敏感、缺键/多键均触发重写 |
+| v0.22.0 新增 | `Checks.V0220.cs`：`PlanetQuality.EnsureCapacity` 并发发布/数组一致性/`-1` 初始化；`PrebuildKey` 复合键；喷涂预设表；smooth/classic 曲线；`JsonLite` 限深 64；`TakeBestGrids` 多格扣数守恒与 low/zero 模式 |
 
 ### 6.2 启动自检（`Diag\StartupAudit.cs`）
 
@@ -872,3 +885,5 @@ v0.11.10 及更早把品质数据写在 `BepInEx\config\DSPQualitySystem\saves\<
 | v0.19.0 | 两项新功能（玩家 cfg 仍 16 键、存档 schema 向后兼容）：① **三种增产剂可用喷涂次数统一改为 1**（`Patches\P6_SprayCount.cs`）——改写 `ItemProto.HpMax`（原版所有插入/取出路径活读该字段），`ItemProto.Preload` postfix 落地、`SpraycoaterComponent.Import` postfix 折算旧档次数为件数、`ABN_ProtoData.CheckProto` prefix+postfix 临时还原原值以绕过存档哈希校验。② **品质回收机**（`Patches\P7_Recycler.cs` + `QualityData.Recycler.cs`）——复用原版喷涂机（2313），回收通道是它的**催化剂进料带**：通电、进料带上出现非增产剂且单件点数 ≥ `MinPerItemValue`（默认 **1**，即任意带点数的货物）的 cargo 时，整叠消耗销毁、点数记入该机账号，每 **4 点 = 1 次喷涂次数**灌进原版喷槽（1143，容量 600 次），满槽停收；每机账号随存档 `recyclers` 节点（`{"e","p","c"}`）持久化、拆机 1200 tick 清理；注入改为 `InternalUpdate` **postfix**（struct/class 双签名，`Refresh`→改→`Persist`）。离线 82 → **86 checks**。最终 DLL **271,360 B / `5A43F0C747BD01862051C94B7C26C7267B51D003AE38D10DBE5A6DF190FE52E8`** / 86 checks（2026-10-31 16:35:03 构建；阈值按用户反馈由 3 降到 1 后重新出包）。 |
 | v0.19.1 | 五项修复（玩家 cfg 仍 16 键、存档 schema 仍为 1、向后兼容）：① **读档丢批次点数修复**——制造台"本批原料点数"（`inputLevel`）以前只在内存，读档后首批产物按 0 点原料算；现在写进行星节点 `"inputs": [{"e":entityId,"l":level}]`，读档时 `SetInputLevel` 恢复，旧档无该节点则跳过。② **批次原料点数改为四舍五入**（`QualityMath.BatchInputLevel`：`(incServed + served/2) / served`，钳到 `maxLevel`，原版是整除截断）——用户报告的 10 点制造台 × 6 点原料（一批 5 件共 29 点）由 `29/5 = 5` 出 7 点改为 `5.8 → 6` 出 8 点。③ **喷涂次数按品质点数分级**（v0.19.2 已回滚删除，当前恒为 1 次/件）。④ **分拣器品质阈值过滤重写**（`P5_SorterFilter`）——v0.18.0 只拦 `CargoTraffic.TryPickItem`（**仅覆盖传送带**，储物仓/机器产物口照样被取）；现在传送带走 `CargoPath.TryPickItem` 两个带 filter 的重载，其余来源走 `PlanetFactory.PickFrom(uint,…)` prefix（`Priority.High`），覆盖 `belt` / `storage` / `assembler` / `ejector` / `silo`，`station` / `lab` / `powerGen` 显式跳过并在 `bySource=` 说明；来源 = `assembler` 时与 `P0_PickFrom` 互斥（本补丁只预测、返回 `true` 放行给 P0）。离线 86 → **94 checks**。最终 DLL **`293,376` B / `9F5E1D94E954C2EFF5961A87D4999210C4B25A0CD81797C80F840B26E39A0154`** / 94 checks（`2026-10-31 17:15:58` 构建）。 |
 | v0.19.2 | 四项（玩家 cfg 仍 16 键、存档 schema 仍为 1、向后兼容）：① **品质筛选设置随复制/粘贴与蓝图迁移**（新增 `Patches\P6_FilterCopy.cs`，**11 个挂点**，见 §4.2.9）——Shift 拖放复制与 Ctrl+C / Ctrl+V 走 `BuildingParameters.CopyFromFactoryObject` / `PasteToFactoryObject` / `PlanetFactory.CopyBuildingSetting` / `PasteBuildingSetting`；蓝图另走**两段式**：`BuildTool_BlueprintPaste.CreatePrebuilds()` prefix 遍历 `blueprint.buildings` 用 `TryReadBlueprintBlock(building.parameters)` 解码入队（`bp-stage queued=N buildings=M`）→ `AddPrebuildDataWithComponents` postfix 按 protoId 绑到 prebuildId（`bp-stage prebuild id=.. proto=.. kind=.. min=..`）→ `AddEntityDataWithComponents` postfix 写到落地实体；持久化由 `BuildingParameters.ToParamsArray` postfix / `FromParamsArray` prefix / `GenerateBlueprintData` prefix+postfix 把 **9 个 int 的 `QFPB` 魔数块**（magic `0x51465042`、version 1、kind 1=四向分流器 / 2=分拣器、protoId、rule0..3、min）追加在 `BlueprintBuilding.parameters` 尾部随 `.bp` 文件保存，原版与未装本 MOD 的客户端仍能正常读取该蓝图。② **分拣器品质阈值过滤修复**（`P5_SorterFilter`，不动锚点只改实现）——真根因是 `storage` 分支把**实体 id** 直接当 `storagePool` 下标用，而原版要求先 `entityPool[entityId].storageId` 映射再取 `storagePool[storageId]`，错用命中空组件导致 `grids=0`、从储物仓抓货时品质点数丢失；同时删除 `lastEmptyItem` 缓存门控（阈值/物品过滤变化与"只设阈值不选物品"立即生效）、补 `NotifyStorageChange()` 让仓库界面即时刷新。③ **关闭"储物舱随品质扩容"**——`QualityConfig.StorageQualityGridsValue` 改为 `false`，功能停用、行为等同删除，修掉打开仓库界面时 `System.IndexOutOfRangeException at UIStorageGrid._OnUpdate()` 崩溃；代码与存档兼容逻辑保留，旧档尾块 `storages` 的溢出数据读档静默忽略（只 `WarnOnce`）。④ **v0.19.1 的"喷涂次数按品质分级"回滚**（含 `Checks.P6SprayUses.cs` 那 6 条 checks），离线 94 − 6 = **88 checks**。新增 DEV 探针（仅 `DSPQS_DEV=1`）：`storage-probe` / `storage-pick` / `pick-return` / `inserter-hold` / `stack-insert2` / `stack-insert2b` / `cargo-insert` / `insert-into` / `bp-stage` / `blueprint block written (save)` / `blueprint block read`。实机验证（用户 2026-10-31 21:24 确认）：分拣器从储物仓抓货到传送带**品质点数保留**、蓝图复制的分拣器/四向分流器**各自保留筛选设置**（`bp-stage queued=4 buildings=20` + 4 条 `min=6/8/7` + 分流 `kind=1`）、仓库界面不再崩溃也不再残留旧货。最终 DLL **`298,496` B / `A0BE6EBF3EEF1BB587C7EB6BA0FD32FEEFFDD8F7C98DC58C2B5308298775A8C7`** / 88 checks（`2026-10-31 21:46:49` 构建）。 |
+
+| 0.21.0（本轮修复批次） | DSPCore 0.2.0 迁移 + Q-C1..Q-C8 / Q-H1..Q-H6 / Q-M1 与 §3.3（线程/存档/过滤/瞬建/喷涂/回收/UI）；详见文档顶部摘要与迁移说明。版本号按要求保持 0.21.0；DLL 367,104 B / SHA256 825423C24DA5DC0719629C6FA0A26F4439B6B06FF0F8083D077EB1048F8ABD27；离线 97 checks。 |

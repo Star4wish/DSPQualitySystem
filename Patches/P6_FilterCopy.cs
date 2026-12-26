@@ -102,7 +102,8 @@ namespace DSPQualitySystem.Patches
         }
 
         private static readonly List<BpClip> _bpQueue = new List<BpClip>();
-        private static readonly Dictionary<int, BpClip> _bpByPrebuild = new Dictionary<int, BpClip>();
+        /// <summary>v0.22.0 (Q-H6): prebuildId is per planet; key is ((long)planetId << 32 | id).</summary>
+        private static readonly Dictionary<long, BpClip> _bpByPrebuild = new Dictionary<long, BpClip>();
         private static long _bpStaged;
         private static long _bpFlushed;
         private static int _logPasteStage;
@@ -470,7 +471,8 @@ namespace DSPQualitySystem.Patches
             try
             {
                 _bpQueue.Clear();
-                _bpByPrebuild.Clear();
+                // v0.22.0 (Q-H6): do NOT clear _bpByPrebuild here. The previous paste may still
+                // have prebuilds waiting to become entities; clearing dropped their clips.
 
                 if (!_armed || __instance == null || __instance.blueprint == null)
                 {
@@ -483,13 +485,33 @@ namespace DSPQualitySystem.Patches
                     return;
                 }
 
-                int staged = 0;
-                for (int i = 0; i < buildings.Length; i++)
+                // v0.22.0 (Q-H6): align the queue to the PREVIEW sequence, not to the clip-bearing
+                // buildings only. Mixing ordinary buildings into a blueprint made the old "first
+                // clip with this protoId" match bind a clip to the wrong prebuild. A null entry
+                // means "this preview has no block"; AddPrebuild consumes exactly one entry.
+                int previewCount;
+                try
                 {
-                    BlueprintBuilding building = buildings[i];
+                    previewCount = __instance.buildPreviews != null
+                        ? __instance.buildPreviews.Count : buildings.Length;
+                }
+                catch (Exception)
+                {
+                    previewCount = buildings.Length;
+                }
+                if (previewCount <= 0)
+                {
+                    previewCount = buildings.Length;
+                }
+
+                int staged = 0;
+                for (int i = 0; i < previewCount; i++)
+                {
+                    BlueprintBuilding building = i < buildings.Length ? buildings[i] : null;
                     if (building == null
                         || !TryReadBlock(building.parameters, out int kind, out int protoId, out int[] rules, out int min))
                     {
+                        _bpQueue.Add(null);
                         continue;
                     }
 
@@ -518,7 +540,7 @@ namespace DSPQualitySystem.Patches
         }
 
         /// <summary>Blueprint paste, stage 2: bind the queued clip to the prebuild it belongs to.</summary>
-        private static void AddPrebuildPostfix(PrebuildData prebuild, ref int __result)
+        private static void AddPrebuildPostfix(PlanetFactory __instance, PrebuildData prebuild, ref int __result)
         {
             try
             {
@@ -528,24 +550,20 @@ namespace DSPQualitySystem.Patches
                 }
 
                 int protoId = prebuild.protoId;
-                int found = -1;
-                for (int i = 0; i < _bpQueue.Count; i++)
-                {
-                    if (_bpQueue[i].ProtoId == protoId)
-                    {
-                        found = i;
-                        break;
-                    }
-                }
-
-                if (found < 0)
+                // Aligned consumption: one AddPrebuild call per preview, in preview order.
+                BpClip clip = _bpQueue[0];
+                _bpQueue.RemoveAt(0);
+                if (clip == null || clip.ProtoId != protoId)
                 {
                     return;
                 }
 
-                BpClip clip = _bpQueue[found];
-                _bpQueue.RemoveAt(found);
-                _bpByPrebuild[__result] = clip;
+                int planetId = __instance != null ? __instance.planetId : -1;
+                if (planetId < 0)
+                {
+                    return;
+                }
+                _bpByPrebuild[QualityData.PrebuildKey(planetId, __result)] = clip;
 
                 if (P5Common.DebugOn && _logPasteStage < 12)
                 {
@@ -570,12 +588,13 @@ namespace DSPQualitySystem.Patches
                     return;
                 }
 
-                if (!_bpByPrebuild.TryGetValue(prebuildId, out BpClip clip))
+                long prebuildKey = QualityData.PrebuildKey(__instance.planetId, prebuildId);
+                if (!_bpByPrebuild.TryGetValue(prebuildKey, out BpClip clip))
                 {
                     return;
                 }
 
-                _bpByPrebuild.Remove(prebuildId);
+                _bpByPrebuild.Remove(prebuildKey);
                 if (ApplyBlock(__instance, __result, clip.Kind, clip.ProtoId, clip.Rules, clip.Min, "bp-stage"))
                 {
                     _bpFlushed++;

@@ -164,7 +164,7 @@ namespace DSPQualitySystem.Diag
                 typeof(int),
                 new[] { false, true });
 
-            CheckMethod(log, "StorageComponent.TakeTailItems(int&,int&,int&,bool)",
+            CheckMethod(log, "StorageComponent.TakeTailItems(int&,int&,out int,bool)",
                 typeof(StorageComponent), "TakeTailItems",
                 new[]
                 {
@@ -172,7 +172,7 @@ namespace DSPQualitySystem.Diag
                     typeof(int).MakeByRefType(), typeof(bool)
                 },
                 typeof(void),
-                new[] { true, true, true, false });
+                new[] { false, false, true, false });
 
             CheckMethod(log, "BuildTool_Click.CreatePrebuilds()",
                 typeof(BuildTool_Click), "CreatePrebuilds",
@@ -261,12 +261,12 @@ namespace DSPQualitySystem.Diag
                 typeof(CargoTraffic), "UpdateSplitter",
                 new[] { typeof(SplitterComponent).MakeByRefType() },
                 typeof(void),
-                new[] { true });
+                new[] { false });
             CheckMethod(log, "CargoTraffic.UpdateSplitterAsync(ref SplitterComponent)",
                 typeof(CargoTraffic), "UpdateSplitterAsync",
                 new[] { typeof(SplitterComponent).MakeByRefType() },
                 typeof(void),
-                new[] { true });
+                new[] { false });
             CheckMethod(log, "UISplitterWindow._OnUpdate()",
                 typeof(UISplitterWindow), "_OnUpdate",
                 Type.EmptyTypes, typeof(void), new bool[0]);
@@ -279,13 +279,13 @@ namespace DSPQualitySystem.Diag
             CheckMethod(log, "UIItemPicker.Popup(Vector2, Action<ItemProto>)",
                 typeof(UIItemPicker), "Popup",
                 new[] { typeof(UnityEngine.Vector2), typeof(System.Action<ItemProto>) },
-                typeof(void), new bool[0]);
+                typeof(void), new[] { false, false });
             CheckMethod(log, "UIItemPicker._OnClose()",
                 typeof(UIItemPicker), "_OnClose",
                 Type.EmptyTypes, typeof(void), new bool[0]);
             CheckMethod(log, "UISplitterWindow.OnCircleFilterClick(int)",
                 typeof(UISplitterWindow), "OnCircleFilterClick",
-                new[] { typeof(int) }, typeof(void), new bool[0]);
+                new[] { typeof(int) }, typeof(void), new[] { false });
             CheckMethod(log, "UIInserterWindow.OnSelectFilterClick()",
                 typeof(UIInserterWindow), "OnSelectFilterClick",
                 Type.EmptyTypes, typeof(void), new bool[0]);
@@ -341,7 +341,7 @@ namespace DSPQualitySystem.Diag
             //  - PlanetFactory.BuildFinally(Player player, int prebuildId, bool autoRefresh, bool flattenTerrain)
             //  - PlanetFactory.PickFrom(uint ioTargetTypedId, int offset, int filter, int[] needs,
             //                           out byte stack, out byte inc) - already checked above
-            CheckMethod(log, "StorageComponent.TakeTailItems(ref int,ref int,ref int,bool)",
+            CheckMethod(log, "StorageComponent.TakeTailItems(ref int,ref int,out int,bool)",
                 typeof(StorageComponent), "TakeTailItems",
                 new[]
                 {
@@ -349,7 +349,7 @@ namespace DSPQualitySystem.Diag
                     typeof(int).MakeByRefType(), typeof(bool)
                 },
                 typeof(void),
-                new[] { true, true, true, false });
+                new[] { false, false, true, false });
             CheckMethod(log, "PlanetFactory.BuildFinally(Player,int,bool,bool)",
                 typeof(PlanetFactory), "BuildFinally",
                 new[] { typeof(Player), typeof(int), typeof(bool), typeof(bool) },

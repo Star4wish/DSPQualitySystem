@@ -1,6 +1,8 @@
 using System;
 using System.Reflection;
 using HarmonyLib;
+using UnityEngine;
+using UnityEngine.UI;
 
 namespace DSPQualitySystem.Patches
 {
@@ -27,6 +29,23 @@ namespace DSPQualitySystem.Patches
             public int itemId;
             public int count;
         }
+
+        /// <summary>v0.22.0 (§3.3d): three player-selectable consume priorities.</summary>
+        internal enum ConsumeMode
+        {
+            High = 0,
+            Low = 1,
+            ZeroOnly = 2
+        }
+
+        private static ConsumeMode _mode = ConsumeMode.High;
+        private static string _hotkeySpec = "LeftAlt+Q";
+        private static KeyCode _hotkeyKey = KeyCode.Q;
+        private static bool _hotkeyAlt = true;
+        private static bool _hotkeyCtrl;
+        private static bool _hotkeyShift;
+        private static GameObject _hudRoot;
+        private static Text _hudText;
 
         private static bool _armed;
         private static bool _warnedInstall;
@@ -68,15 +87,241 @@ namespace DSPQualitySystem.Patches
             {
                 try
                 {
-                    return QualityConfig.Enabled != null && QualityConfig.Enabled.Value
-                        && QualityConfig.PreferHighQualityConsume != null
-                        && QualityConfig.PreferHighQualityConsume.Value;
+                    // v0.22.0 (§3.3d): the old preferHighQualityConsume switch now only seeds the
+                    // default mode ("auto"); the live choice is _mode (high / low / zero).
+                    return QualityConfig.Enabled != null && QualityConfig.Enabled.Value;
                 }
                 catch (Exception)
                 {
                     return false;
                 }
             }
+        }
+
+        internal static ConsumeMode CurrentMode
+        {
+            get { return _mode; }
+        }
+
+        internal static string CurrentModeName
+        {
+            get { return ModeKey(_mode); }
+        }
+
+        private static string ModeKey(ConsumeMode mode)
+        {
+            return mode == ConsumeMode.Low ? "low" : mode == ConsumeMode.ZeroOnly ? "zero" : "high";
+        }
+
+        private static string ModeDisplayName(ConsumeMode mode)
+        {
+            return mode == ConsumeMode.Low ? "优先低品" : mode == ConsumeMode.ZeroOnly ? "仅用 0 品" : "优先高品";
+        }
+
+        private static void InitializeMode()
+        {
+            string configured = QualityConfig.ConsumePriorityModeNormalized;
+            if (configured == "high")
+            {
+                _mode = ConsumeMode.High;
+            }
+            else if (configured == "low")
+            {
+                _mode = ConsumeMode.Low;
+            }
+            else if (configured == "zero")
+            {
+                _mode = ConsumeMode.ZeroOnly;
+            }
+            else
+            {
+                // auto: keep the legacy preferHighQualityConsume semantics (false = low).
+                _mode = QualityConfig.PreferHighQualityConsume != null
+                    && !QualityConfig.PreferHighQualityConsume.Value
+                    ? ConsumeMode.Low : ConsumeMode.High;
+            }
+        }
+
+        private static void InitializeHotkey()
+        {
+            _hotkeySpec = QualityConfig.ConsumePriorityHotkeyText;
+            _hotkeyKey = KeyCode.Q;
+            _hotkeyAlt = true;
+            _hotkeyCtrl = false;
+            _hotkeyShift = false;
+            if (string.IsNullOrEmpty(_hotkeySpec))
+            {
+                return;
+            }
+            KeyCode key = KeyCode.None;
+            string[] parts = _hotkeySpec.Split('+');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string s = parts[i].Trim();
+                if (s.Length == 0)
+                {
+                    continue;
+                }
+                string lower = s.ToLowerInvariant();
+                if (lower == "alt" || lower == "leftalt" || lower == "rightalt")
+                {
+                    _hotkeyAlt = true;
+                }
+                else if (lower == "ctrl" || lower == "control" || lower == "leftctrl" || lower == "rightctrl")
+                {
+                    _hotkeyCtrl = true;
+                }
+                else if (lower == "shift" || lower == "leftshift" || lower == "rightshift")
+                {
+                    _hotkeyShift = true;
+                }
+                else
+                {
+                    KeyCode parsed;
+                    if (Enum.TryParse<KeyCode>(s, true, out parsed))
+                    {
+                        key = parsed;
+                    }
+                }
+            }
+            if (key != KeyCode.None)
+            {
+                _hotkeyKey = key;
+            }
+        }
+
+        private static bool HotkeyPressed()
+        {
+            try
+            {
+                if (!Input.GetKeyDown(_hotkeyKey))
+                {
+                    return false;
+                }
+                bool alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+                bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+                bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                return alt == _hotkeyAlt && ctrl == _hotkeyCtrl && shift == _hotkeyShift;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static void CycleMode()
+        {
+            _mode = _mode == ConsumeMode.High ? ConsumeMode.Low
+                : _mode == ConsumeMode.Low ? ConsumeMode.ZeroOnly : ConsumeMode.High;
+            try
+            {
+                if (QualityConfig.ConsumePriorityMode != null)
+                {
+                    QualityConfig.ConsumePriorityMode.Value = ModeKey(_mode);
+                }
+            }
+            catch (Exception)
+            {
+            }
+            try
+            {
+                UIRealtimeTip.Popup("消耗优先级: " + ModeDisplayName(_mode), false, 1);
+            }
+            catch (Exception)
+            {
+            }
+            P5_ConsumeLog.Info("[QSystem][consume] mode=" + ModeKey(_mode));
+        }
+
+        /// <summary>v0.22.0 (§3.3d): main-thread per-frame hook from Plugin.Tick: hotkey + HUD badge.</summary>
+        internal static void Tick()
+        {
+            try
+            {
+                if (!_armed)
+                {
+                    return;
+                }
+                if (GameMain.data == null)
+                {
+                    return;
+                }
+                if (HotkeyPressed())
+                {
+                    CycleMode();
+                }
+                EnsureHud();
+                if (_hudText != null)
+                {
+                    string label = ModeDisplayName(_mode) + "  [" + _hotkeySpec + "]";
+                    if (_hudText.text != label)
+                    {
+                        _hudText.text = label;
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                P5_ConsumeLog.WarnOnce("consume.hud", e.ToString());
+            }
+        }
+
+        private static void EnsureHud()
+        {
+            if (_hudText != null)
+            {
+                return;
+            }
+            UIRoot root = UIRoot.instance;
+            if (root == null)
+            {
+                return;
+            }
+            var canvasObject = new GameObject("DSPQS_ConsumeHud");
+            canvasObject.transform.SetParent(root.transform, false);
+            Canvas canvas = canvasObject.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 9990;
+            CanvasScaler scaler = canvasObject.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            var textObject = new GameObject("ConsumeHudText");
+            textObject.transform.SetParent(canvasObject.transform, false);
+            RectTransform rect = textObject.AddComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0f, 1f);
+            rect.anchorMax = new Vector2(0f, 1f);
+            rect.pivot = new Vector2(0f, 1f);
+            rect.anchoredPosition = new Vector2(16f, -16f);
+            rect.sizeDelta = new Vector2(460f, 32f);
+            Text text = textObject.AddComponent<Text>();
+            text.font = P6_ItemQualityBadges.ResolveFont(null);
+            text.fontSize = 18;
+            text.alignment = TextAnchor.MiddleLeft;
+            text.color = new Color(1f, 0.82f, 0.29f, 0.9f);
+            text.raycastTarget = false;
+            text.horizontalOverflow = HorizontalWrapMode.Overflow;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            P6_ItemQualityBadges.EnsureOutline(textObject);
+            text.text = ModeDisplayName(_mode) + "  [" + _hotkeySpec + "]";
+            _hudRoot = canvasObject;
+            _hudText = text;
+        }
+
+        /// <summary>v0.22.0: release the HUD badge on plugin teardown.</summary>
+        internal static void Shutdown()
+        {
+            try
+            {
+                if (_hudRoot != null)
+                {
+                    UnityEngine.Object.Destroy(_hudRoot);
+                }
+            }
+            catch (Exception)
+            {
+            }
+            _hudRoot = null;
+            _hudText = null;
         }
 
         private static bool InConsumeWindow
@@ -123,12 +368,13 @@ namespace DSPQualitySystem.Patches
             }
             try
             {
-                if (QualityConfig.PreferHighQualityConsume == null
-                    || !QualityConfig.PreferHighQualityConsume.Value)
+                if (QualityConfig.Enabled == null || !QualityConfig.Enabled.Value)
                 {
-                    Disable("preferHighQualityConsume disabled by config");
+                    Disable("quality system disabled");
                     return;
                 }
+                InitializeMode();
+                InitializeHotkey();
                 MethodInfo hand = typeof(Player).GetMethod("UseHandItems",
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null,
                     new[] { typeof(int), typeof(int).MakeByRefType() }, null);
@@ -174,10 +420,16 @@ namespace DSPQualitySystem.Patches
                 {
                     priority = Priority.High
                 });
+                MethodInfo clickFinally = typeof(P4_ConsumePriority).GetMethod("HandBuildFinalizer",
+                    BindingFlags.NonPublic | BindingFlags.Static);
+                MethodInfo pasteFinally = typeof(P4_ConsumePriority).GetMethod("PasteFinalizer",
+                    BindingFlags.NonPublic | BindingFlags.Static);
                 harmony.Patch(click, prefix: new HarmonyMethod(clickPre),
-                    postfix: new HarmonyMethod(clickPost));
+                    postfix: new HarmonyMethod(clickPost),
+                    finalizer: new HarmonyMethod(clickFinally));
                 harmony.Patch(paste, prefix: new HarmonyMethod(pastePre),
-                    postfix: new HarmonyMethod(pastePost));
+                    postfix: new HarmonyMethod(pastePost),
+                    finalizer: new HarmonyMethod(pasteFinally));
                 _armed = true;
                 P5_ConsumeLog.Info("[QSystem][consume] patch registered: highest quality building item "
                     + "is consumed first during hand build and blueprint paste (hand swap + best grid)");
@@ -232,23 +484,49 @@ namespace DSPQualitySystem.Patches
             _valid = false;
         }
 
+        /// <summary>v0.22.0 (Q-C5): an exception in the vanilla CreatePrebuilds body must not leave
+        /// the hand-build window open forever (every later TakeTotals would stay hijacked).</summary>
+        private static void HandBuildFinalizer()
+        {
+            try
+            {
+                _inHandBuild = 0;
+                _valid = false;
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private static void PasteFinalizer()
+        {
+            try
+            {
+                _inPaste = 0;
+                _valid = false;
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        /// <summary>v0.22.0 (Q-C5): close the one-frame instant-build window explicitly.</summary>
+        internal static void CloseInstantWindow()
+        {
+            _instantFrame = int.MinValue;
+        }
+
         internal static string Describe()
         {
             try
             {
-                if (QualityConfig.PreferHighQualityConsume == null
-                    || !QualityConfig.PreferHighQualityConsume.Value)
-                {
-                    return "consume priority NOT ARMED (vanilla consumption order, "
-                        + "reason: preferHighQualityConsume disabled)";
-                }
                 if (!_armed)
                 {
                     return "consume priority NOT ARMED (vanilla consumption order, reason: "
                         + (_reason ?? "not applied yet") + ")";
                 }
-                return "consume priority armed (hand build + blueprint paste + instant build consume "
-                    + "the highest quality building item first; swapped=" + _swapped
+                return "consume priority armed (mode=" + ModeKey(_mode) + ", hotkey=" + _hotkeySpec
+                    + "); hand build + blueprint paste + instant build; swapped=" + _swapped
                     + " bestGrid=" + _bestGridPicks + " captured=" + _captured
                     + " instantWindows=" + _instantWindows + ")";
             }

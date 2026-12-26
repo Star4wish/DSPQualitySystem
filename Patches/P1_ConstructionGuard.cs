@@ -164,7 +164,9 @@ namespace DSPQualitySystem.Patches
                 if (!usable)
                 {
                     pruned++;
-                    if (pruned <= DebugLogLimit)
+                    // v0.22.0 (Q-M1): the local `pruned` counter resets every call, so the old
+                    // `pruned <= DebugLogLimit` branch printed the same groups on every frame.
+                    if (_debugLogs < DebugLogLimit)
                     {
                         _debugLogs++;
                         P5Common.Info(Tag + "dropped stale build target group=" + group
@@ -238,7 +240,7 @@ namespace DSPQualitySystem.Patches
                 if (!IsUsableRepairTarget(stats, combat, entities, id))
                 {
                     pruned++;
-                    if (pruned <= DebugLogLimit)
+                    if (_debugLogs < DebugLogLimit)
                     {
                         _debugLogs++;
                         P5Common.Info(Tag + "dropped stale repair target id=" + id
@@ -349,6 +351,7 @@ namespace DSPQualitySystem.Patches
             _prunedBuild = 0;
             _prunedRepair = 0;
             _debugLogs = 0;
+            _firstPruneLogged = false;
         }
 
         private static void Disable(string reason)

@@ -137,6 +137,20 @@ namespace DSPQualitySystem.OfflineTests
                 CheckBatchInputLevel);
             Check("v0.20.0 stack take (bulk points / maxLevel / smelter floor / conservation)",
                 CheckStackTake);
+            Check("v0.22.0 planet quality capacity (grow / copy / -1 slots / concurrent publish)",
+                CheckPlanetQualityEnsureCapacity);
+            Check("v0.22.0 per-planet prebuild key (composite packing / round trip / collisions)",
+                CheckPrebuildCompositeKey);
+            Check("v0.22.0 spray uses presets (vanilla / balanced / hardcore / unknown)",
+                CheckSprayUsesPresets);
+            Check("v0.22.0 spray whole-stack bonus (3/4-stack / failed roll / byte cap)",
+                CheckSprayStackBonus);
+            Check("v0.22.0 dynamic produced slots (6-product recipe sum / delta)", CheckDynamicProducedTotal);
+            Check("v0.22.0 smooth vs classic quality curve (values / factor / upgrade chance)",
+                CheckSmoothCurve);
+            Check("v0.22.0 JsonLite depth limit (64 accepted / 65 rejected)", CheckJsonDepthLimit);
+            Check("v0.22.0 instant-build multi-grid take (exact count / points / conservation)",
+                CheckTakeBestGrids);
 
             Console.WriteLine("-----------------------------------------------------");
             if (_failures == 0)
@@ -382,9 +396,23 @@ namespace DSPQualitySystem.OfflineTests
                 "seed mismatch must be rejected, got: " + (seedError ?? "<null>"));
             Assert(!seedError.Contains("Exception"), "rejection must be a plain reason, not an exception message");
 
-            string nameError = SaveGuard.ValidateDocument(root, "another slot", 424242);
-            Assert(nameError != null && nameError.IndexOf("gameName mismatch", StringComparison.Ordinal) >= 0,
-                "gameName mismatch must be rejected, got: " + (nameError ?? "<null>"));
+            // v0.22.0 (Q-C8): the seed is the hard identity now. A same-seed name difference is an
+            // autosave rotation / rename and must be accepted (and reported as renamed).
+            bool renamed;
+            string nameError = SaveGuard.ValidateDocument(root, "another slot", 424242, out renamed);
+            Assert(nameError == null && renamed,
+                "same-seed gameName change (autosave rotation/rename) must be accepted, got: "
+                + (nameError ?? "<null>"));
+
+            // Without a seed there is no identity proof, so a name mismatch is still rejected.
+            var legacyMismatch = (Dictionary<string, object>)JsonLite.Parse(
+                "{\"version\":1,\"gameName\":\"another slot\",\"planets\":{}}");
+            bool renamedLegacy;
+            string legacyNameError = SaveGuard.ValidateDocument(legacyMismatch, "沙盒", 12345,
+                out renamedLegacy);
+            Assert(legacyNameError != null && !renamedLegacy,
+                "name mismatch without a seed must still be rejected, got: "
+                + (legacyNameError ?? "<null>"));
 
             // Legacy file without seed: seed 0 is tolerated, so old saves keep working.
             var legacy = (Dictionary<string, object>)JsonLite.Parse(

@@ -169,7 +169,17 @@ namespace DSPQualitySystem.Patches
                     return true;
                 }
 
+                // v0.22.0 (Q-H5): never sort/write past the container's logical size. The old code
+                // used grids.Length, which can be larger than storage.size after a shrink.
                 int capacity = grids.Length;
+                if (__instance.size > 0 && __instance.size < capacity)
+                {
+                    capacity = __instance.size;
+                }
+                if (capacity <= 0)
+                {
+                    return true;
+                }
                 int[] itemIds = new int[capacity];
                 int[] counts = new int[capacity];
                 int[] incs = new int[capacity];
@@ -224,6 +234,35 @@ namespace DSPQualitySystem.Patches
                 if (!HasDuplicateItemIds(outIds, outCounts, planCount))
                 {
                     // one group per item id: vanilla Sort produces the same content, let it run
+                    return true;
+                }
+                // v0.22.0 (Q-H5): the planner stops at `capacity` grids. If the quality split would
+                // need more grids than the container has, it truncates - and clearing the storage
+                // first would destroy the remainder. Verify count AND points conservation before
+                // touching anything; on mismatch fall back to vanilla (which merges qualities but
+                // never loses items).
+                long beforeCount = 0;
+                long beforeInc = 0;
+                for (int i = 0; i < capacity; i++)
+                {
+                    if (itemIds[i] > 0 && counts[i] > 0)
+                    {
+                        beforeCount += counts[i];
+                        beforeInc += incs[i] < 0 ? 0 : incs[i];
+                    }
+                }
+                long afterCount = 0;
+                long afterInc = 0;
+                for (int i = 0; i < planCount; i++)
+                {
+                    if (outIds[i] > 0 && outCounts[i] > 0)
+                    {
+                        afterCount += outCounts[i];
+                        afterInc += outIncs[i] < 0 ? 0 : outIncs[i];
+                    }
+                }
+                if (beforeCount != afterCount || beforeInc != afterInc)
+                {
                     return true;
                 }
 

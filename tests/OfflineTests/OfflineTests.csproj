@@ -42,6 +42,10 @@
     <Compile Include="Checks.P7Recycler.cs" />
     <Compile Include="Checks.V0191.cs" />
     <Compile Include="Checks.V0200.cs" />
+    <Compile Include="Checks.V0220.cs" />
+    <Compile Include="..\..\QualityData.Structure.cs" Link="QualityData.Structure.cs" />
+    <Compile Include="..\..\QualityData.Keys.cs" Link="QualityData.Keys.cs" />
+    <Compile Include="..\..\QualitySprayPreset.cs" Link="QualitySprayPreset.cs" />
     <Compile Include="..\..\QualityMath.cs" Link="QualityMath.cs" />
     <Compile Include="..\..\QualityMath.Curves.cs" Link="QualityMath.Curves.cs" />
     <Compile Include="..\..\QualityMath.Blueprint.cs" Link="QualityMath.Blueprint.cs" />

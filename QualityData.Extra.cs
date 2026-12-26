@@ -77,7 +77,58 @@ namespace DSPQualitySystem
         /// sprayedInc = num5 * incAbility (asm_full.cs:73648); this adds one point with the curve
         /// chance and clamps to Cargo.kIncLevelMax. Never lowers the vanilla value; on any problem the
         /// original value is returned so the spray behaves exactly like vanilla.
+        ///
+        /// v0.22.0 (Q-C6): this is the TOTAL points of the whole sprayed stack (num5 items * ability),
+        /// not the per-item level. The old 2-argument overload compared a 3/4-item stack total
+        /// against the per-item cap 10: a 4-stack Mk.III (12 points) was always "already maxed", and
+        /// a 2-stack (6) divided down to 3 -> 0. The live hook now passes incAbility and the
+        /// CargoTraffic so the stack size (sprayedInc / incAbility) and the planet are both exact.
         /// </summary>
+        public static int SprayBonusPoints(int sprayedInc, int incAbility, int entityId, CargoTraffic traffic)
+        {
+            try
+            {
+                if (sprayedInc <= 0 || entityId < 0)
+                {
+                    return sprayedInc;
+                }
+                if (QualityConfig.Enabled == null || !QualityConfig.Enabled.Value
+                    || QualityConfig.SprayerIncBonus == null || !QualityConfig.SprayerIncBonus.Value)
+                {
+                    return sprayedInc;
+                }
+                int planetId = -1;
+                if (traffic != null && traffic.factory != null)
+                {
+                    planetId = traffic.factory.planetId;
+                }
+                if (planetId < 0)
+                {
+                    planetId = QualityEnv.CurrentPlanetId;
+                }
+                if (planetId < 0)
+                {
+                    return sprayedInc;
+                }
+                int stack = incAbility > 0 ? sprayedInc / incAbility : 1;
+                if (stack <= 0)
+                {
+                    stack = 1;
+                }
+                int points = GetBuildingInc(planetId, entityId);
+                int after = QualityMath.SprayBonusStack(sprayedInc, stack, points, QualityRules.RollPercent,
+                    Cargo.kIncLevelMax);
+                // Diagnostics only: lets Describe() prove in-game that the roll site is live.
+                Patches.P5_Sprayer.NoteSpray(sprayedInc, after);
+                return after;
+            }
+            catch (System.Exception)
+            {
+                return sprayedInc;
+            }
+        }
+
+        /// <summary>Compatibility overload for old callers/tests: treats the value as one item.</summary>
         public static int SprayBonusPoints(int sprayedInc, int entityId)
         {
             try
@@ -99,7 +150,6 @@ namespace DSPQualitySystem
                 int points = GetBuildingInc(planetId, entityId);
                 int after = QualityMath.SprayBonus(sprayedInc, points, QualityRules.RollPercent,
                     Cargo.kIncLevelMax);
-                // Diagnostics only: lets Describe() prove in-game that the roll site is live.
                 Patches.P5_Sprayer.NoteSpray(sprayedInc, after);
                 return after;
             }

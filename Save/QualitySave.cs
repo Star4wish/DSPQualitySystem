@@ -48,8 +48,9 @@ namespace DSPQualitySystem.Save
                 int storageCount;
                 int splitterCount;
                 int sorterCount;
+                int prebuildCount;
                 string json = BuildDocument(CurrentData(), out planetCount, out buildingCount, out poolCount,
-                    out storageCount, out splitterCount, out sorterCount);
+                    out storageCount, out splitterCount, out sorterCount, out prebuildCount);
                 QualitySidecarCodec.Write(writer, json);
 
                 var log = Plugin.Log;
@@ -59,7 +60,8 @@ namespace DSPQualitySystem.Save
                         + SafeGameName(CurrentData()) + "'): planets=" + planetCount
                         + " buildings=" + buildingCount + " pools=" + poolCount
                         + " storages=" + storageCount + " splitters=" + splitterCount
-                        + " sorters=" + sorterCount + " bytes=" + Encoding.UTF8.GetByteCount(json));
+                        + " sorters=" + sorterCount + " prebuilds=" + prebuildCount
+                        + " bytes=" + Encoding.UTF8.GetByteCount(json));
                 }
             }
             catch (Exception e)
@@ -104,11 +106,22 @@ namespace DSPQualitySystem.Save
                 // The block is keyed by mod GUID, but a copied/renamed sidecar can still point at
                 // another world. A gameName/seed mismatch discards the whole document rather than
                 // applying points to the wrong galaxy.
-                string guardError = SaveGuard.ValidateDocument(root, SafeGameName(data), SeedOf(data));
+                bool renamed;
+                string guardError = SaveGuard.ValidateDocument(root, SafeGameName(data), SeedOf(data),
+                    out renamed);
                 if (guardError != null)
                 {
                     WarnSidecarIgnored(data, guardError);
                     return;
+                }
+                if (renamed)
+                {
+                    var renameLog = Plugin.Log;
+                    if (renameLog != null)
+                    {
+                        renameLog.LogInfo("[QSystem][save] sidecar gameName differs but the galaxy seed"
+                            + " matches (autosave rotation/rename): quality data kept");
+                    }
                 }
 
                 int planetCount;
@@ -137,6 +150,16 @@ namespace DSPQualitySystem.Save
             }
             catch (Exception e)
             {
+                // v0.22.0 (Q-C8): never leave a half-applied document in memory. Clear the partial
+                // state so the first production tick after a broken sidecar starts from zero.
+                try
+                {
+                    QualityData.ClearAll();
+                    ResetRuntimeState();
+                }
+                catch (Exception)
+                {
+                }
                 QualityEnv.WarnOnce("save.read", e);
             }
         }
@@ -182,6 +205,10 @@ namespace DSPQualitySystem.Save
             Patches.P1_ConstructionGuard.ResetState();
             Patches.InstantBuildCapture.ResetState();
             Patches.P8_OrbitalRingCompat.ResetState();
+            Patches.P7_Recycler.ResetState();
+            Patches.P5_QualityFilterPicker.ResetState();
+            QualityRules.ResetRuntimeState();
+            QualityEnv.ResetRuntimeState();
         }
 
         private static void WarnSidecarIgnored(GameData data, string message)
@@ -198,7 +225,8 @@ namespace DSPQualitySystem.Save
         /// these UTF-8 bytes in this mod's block of the &lt;save&gt;.dspcore sidecar.
         /// </summary>
         private static string BuildDocument(GameData data, out int planetCount, out int buildingCount,
-            out int poolCount, out int storageCount, out int splitterCount, out int sorterCount)
+            out int poolCount, out int storageCount, out int splitterCount, out int sorterCount,
+            out int prebuildCount)
         {
             var sb = new StringBuilder(8192);
             sb.Append("{\"version\":").Append(SchemaVersion).Append(",\"gameName\":");
@@ -212,13 +240,21 @@ namespace DSPQualitySystem.Save
             storageCount = 0;
             splitterCount = 0;
             sorterCount = 0;
+            prebuildCount = 0;
             bool firstPlanet = true;
-            foreach (KeyValuePair<int, PlanetQuality> pair in QualityData.planets)
+            // v0.22.0 (Q-C8): the save must contain the union of planets that own quality data,
+            // filter rules or recycler accounts. Pure-logistics planets (only splitter/sorter
+            // rules) and a planet whose only state is a recycler account used to be dropped.
+            List<int> planetIds = CollectPlanetIds();
+            for (int planetIndex = 0; planetIndex < planetIds.Count; planetIndex++)
             {
-                PlanetQuality quality = pair.Value;
+                int planetId = planetIds[planetIndex];
+                PlanetQuality quality = QualityData.Get(planetId);
                 if (quality == null)
                 {
-                    continue;
+                    // The planet only has filter/recycler state; emit an empty node so the
+                    // splittersV2/sorters/recyclers append below has a valid parent object.
+                    quality = new PlanetQuality { planetId = planetId };
                 }
 
                 if (!firstPlanet)
@@ -228,7 +264,7 @@ namespace DSPQualitySystem.Save
                 firstPlanet = false;
                 planetCount++;
 
-                sb.Append('"').Append(pair.Key.ToString(CultureInfo.InvariantCulture)).Append("\":{\"buildings\":[");
+                sb.Append('"').Append(planetId.ToString(CultureInfo.InvariantCulture)).Append("\":{\"buildings\":[");
                 bool first = true;
                 if (quality.buildingInc != null)
                 {
@@ -305,7 +341,7 @@ namespace DSPQualitySystem.Save
                 // vanilla client never sees this node: it is inside the DSPCore sidecar document only.
                 sb.Append("],\"storages\":[");
                 first = true;
-                List<StorageGrids.OverflowRecord> stored = StorageGrids.OverflowForPlanet(pair.Key);
+                List<StorageGrids.OverflowRecord> stored = StorageGrids.OverflowForPlanet(planetId);
                 if (stored != null)
                 {
                     for (int i = 0; i < stored.Count; i++)
@@ -345,7 +381,7 @@ namespace DSPQualitySystem.Save
                 // v0.16.1 (C-2 / C-3): per-port splitter quality rules and per-sorter quality
                 // thresholds. These live in the DSPCore sidecar document only; the vanilla splitter/sorter
                 // rotation is never modified, so a vanilla client simply ignores this node.
-                QualityData.PlanetFilterTable filters = QualityData.FiltersForSave(pair.Key);
+                QualityData.PlanetFilterTable filters = QualityData.FiltersForSave(planetId);
                 sb.Append("],\"splittersV2\":[");
                 first = true;
                 if (filters != null && filters.splitterRuleCount > 0)
@@ -423,15 +459,60 @@ namespace DSPQualitySystem.Save
                 // v0.19.0 (quality recycler): point remainder + pending bottles of every coater that
                 // works as a recycler. Writes nothing when the planet has no recycler state, so the
                 // document shape stays identical for saves that never used the feature.
-                QualityData.AppendRecyclersJson(sb, pair.Key);
+                QualityData.AppendRecyclersJson(sb, planetId);
                 sb.Append('}');
             }
 
             // The container snapshot belongs to this one save; the postfix restores the live
             // container shapes independently, so it is safe to drop the items copy here.
             StorageGrids.ClearSaveSnapshot();
-            sb.Append("}}");
+            sb.Append("},\"prebuilds\":[");
+            // v0.22.0 (Q-C7): ghost pre-builds wait for their already-paid quality points across
+            // a save/load. The old dictionary was runtime-only and each entry lost its planet.
+            List<KeyValuePair<long, byte>> prebuilds = QualityData.SnapshotPrebuildInc();
+            for (int i = 0; i < prebuilds.Count; i++)
+            {
+                byte value = prebuilds[i].Value;
+                if (value <= 0)
+                {
+                    continue;
+                }
+                long key = prebuilds[i].Key;
+                if (prebuildCount > 0)
+                {
+                    sb.Append(',');
+                }
+                sb.Append("{\"p\":").Append(QualityData.PlanetOfPrebuildKey(key))
+                    .Append(",\"i\":").Append(QualityData.PrebuildOfKey(key))
+                    .Append(",\"v\":").Append(value).Append('}');
+                prebuildCount++;
+            }
+            sb.Append("]}");
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// v0.22.0 (Q-C8): every planet that owns any persistent quality state: building/pool data,
+        /// filter rules, or recycler accounts. Sorted for a stable document.
+        /// </summary>
+        private static List<int> CollectPlanetIds()
+        {
+            var ids = new SortedSet<int>();
+            foreach (KeyValuePair<int, PlanetQuality> pair in QualityData.planets)
+            {
+                ids.Add(pair.Key);
+            }
+            List<int> withRules = QualityData.PlanetIdsWithRules();
+            for (int i = 0; i < withRules.Count; i++)
+            {
+                ids.Add(withRules[i]);
+            }
+            List<int> withRecyclers = QualityData.PlanetIdsWithRecyclers();
+            for (int i = 0; i < withRecyclers.Count; i++)
+            {
+                ids.Add(withRecyclers[i]);
+            }
+            return new List<int>(ids);
         }
 
         /// <summary>
@@ -670,6 +751,29 @@ namespace DSPQualitySystem.Save
                         QualityEnv.LogInfo("[QSystem][save] legacy 'splitters' node ignored (pre-v0.16.1 "
                             + "quality-priority flag): set per-port rules in the splitter window");
                     }
+                }
+            }
+
+            // v0.22.0 (Q-C7): restore pending ghost pre-build quality (root level, per planet).
+            var prebuilds = GetList(root, "prebuilds");
+            if (prebuilds != null)
+            {
+                foreach (object item in prebuilds)
+                {
+                    var entry = item as Dictionary<string, object>;
+                    if (entry == null)
+                    {
+                        continue;
+                    }
+                    int planetId = GetInt(entry, "p");
+                    int prebuildId = GetInt(entry, "i");
+                    int value = GetInt(entry, "v");
+                    if (planetId < 0 || prebuildId <= 0 || value <= 0)
+                    {
+                        continue;
+                    }
+                    QualityData.SetPrebuildInc(planetId, prebuildId, value);
+                    applied++;
                 }
             }
 

@@ -142,6 +142,7 @@ namespace DSPQualitySystem.Patches
                     return;
                 }
                 _windowFrame = -1;
+                P4_ConsumePriority.CloseInstantWindow();
                 if (factory == null || prebuildId <= 0)
                 {
                     ResetRecord();
@@ -174,7 +175,13 @@ namespace DSPQualitySystem.Patches
                     return;
                 }
 
-                QualityData.SetPrebuildInc(prebuildId, perItem);
+                int planetId = factory.planetId;
+                if (planetId < 0)
+                {
+                    _skipped++;
+                    return;
+                }
+                QualityData.SetPrebuildInc(planetId, prebuildId, perItem);
                 _bound++;
                 if (receiptPerItem > 0)
                 {
@@ -323,6 +330,9 @@ namespace DSPQualitySystem.Patches
                     harmony.Patch(buildFinally,
                         prefix: new HarmonyLib.HarmonyMethod(typeof(InstantBuildCapture).GetMethod(
                             "BuildFinallyPrefix",
+                            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)),
+                        finalizer: new HarmonyLib.HarmonyMethod(typeof(InstantBuildCapture).GetMethod(
+                            "BuildFinallyFinalizer",
                             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)));
                 }
 
@@ -351,6 +361,14 @@ namespace DSPQualitySystem.Patches
         private static void BuildFinallyPrefix(PlanetFactory __instance, int prebuildId)
         {
             TryBind(__instance, prebuildId);
+        }
+
+        /// <summary>v0.22.0 (Q-C5): always close the one-frame instant window, even when the
+        /// vanilla BuildFinally body throws.</summary>
+        private static void BuildFinallyFinalizer()
+        {
+            _windowFrame = -1;
+            P4_ConsumePriority.CloseInstantWindow();
         }
     }
 }

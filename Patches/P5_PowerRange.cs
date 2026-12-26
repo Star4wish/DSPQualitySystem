@@ -32,8 +32,16 @@ namespace DSPQualitySystem.Patches
         private static long _planets;
         private static int _logged;
 
-        /// <summary>Planets whose whole node pool has already been re-applied in this session.</summary>
+        /// <summary>
+        /// Planets whose whole node pool has already been re-applied. v0.22.0 (Q-H6): only touched
+        /// from Plugin.Tick (main thread) - the old PowerSystem.GameTick prefix ran this on factory
+        /// worker threads and called Unity's RefreshPowerNodes from there.
+        /// </summary>
         private static readonly HashSet<int> PlanetsDone = new HashSet<int>();
+
+        /// <summary>v0.22.0: quality of the prebuild whose entity is being created on this thread.</summary>
+        [ThreadStatic] private static int _pendingEntity;
+        [ThreadStatic] private static int _pendingQuality;
 
         internal static bool Armed
         {
@@ -59,21 +67,28 @@ namespace DSPQualitySystem.Patches
                     return;
                 }
 
-                MethodInfo tick = typeof(PowerSystem).GetMethod("GameTick",
+                MethodInfo node = typeof(PowerSystem).GetMethod("NewNodeComponent",
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null,
-                    new[] { typeof(long), typeof(bool), typeof(bool), typeof(int) }, null);
-                if (tick == null)
+                    new[] { typeof(int), typeof(float), typeof(float) }, null);
+                MethodInfo create = typeof(PlanetFactory).GetMethod("CreateEntityLogicComponents",
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null,
+                    new[] { typeof(int), typeof(PrefabDesc), typeof(int) }, null);
+                if (node == null || create == null)
                 {
-                    Disable("PowerSystem.GameTick(long,bool,bool,int) not found");
+                    Disable("NewNodeComponent/CreateEntityLogicComponents not found");
                     return;
                 }
 
-                MethodInfo prefix = typeof(P5_PowerRange).GetMethod("OnPowerGameTick",
-                    BindingFlags.NonPublic | BindingFlags.Static);
-                harmony.Patch(tick, prefix: new HarmonyMethod(prefix));
+                harmony.Patch(create, prefix: new HarmonyMethod(
+                    typeof(P5_PowerRange).GetMethod("CapturePendingQuality",
+                        BindingFlags.NonPublic | BindingFlags.Static)));
+                harmony.Patch(node, prefix: new HarmonyMethod(
+                    typeof(P5_PowerRange).GetMethod("NewNodeComponentPrefix",
+                        BindingFlags.NonPublic | BindingFlags.Static)));
                 _armed = true;
-                P5Common.Info("[QSystem][powerrange] armed: power node connect distance / cover radius"
-                    + " x quality curve (one-shot planet sweep + per-build apply)");
+                P5Common.Info("[QSystem][powerrange] armed: NewNodeComponent prefix scales conn/cover"
+                    + " before OnNodeAdded (qualities the node can connect to neighbours); loaded"
+                    + " saves are swept from the main-thread Tick");
             }
             catch (Exception e)
             {
@@ -111,8 +126,65 @@ namespace DSPQualitySystem.Patches
             return null;
         }
 
-        /// <summary>One-shot per planet: rewrite every existing power node from its prefab x factor.</summary>
-        private static void OnPowerGameTick(PowerSystem __instance)
+        /// <summary>
+        /// v0.22.0 (Q-H6): remember the prebuild quality while the new entity's logic components
+        /// (including NewNodeComponent) are being created. The quality is not bound to buildingInc
+        /// until the AddEntityDataWithComponents postfix, i.e. AFTER the node exists, so the node
+        /// prefix reads the pending prebuild receipt instead.
+        /// </summary>
+        private static void CapturePendingQuality(PlanetFactory __instance, int entityId, int prebuildId)
+        {
+            _pendingEntity = -1;
+            _pendingQuality = 0;
+            if (!_armed || __instance == null || __instance.planet == null || prebuildId <= 0)
+            {
+                return;
+            }
+            int inc = QualityData.GetPrebuildInc(__instance.planetId, prebuildId);
+            if (inc > 0)
+            {
+                _pendingEntity = entityId;
+                _pendingQuality = inc;
+            }
+        }
+
+        /// <summary>
+        /// Scale the two numbers BEFORE the vanilla body stores them, so OnNodeAdded builds the
+        /// neighbour connections with the enlarged range. The old GameTick sweep applied the factor
+        /// after OnNodeAdded had already connected the node with the vanilla distance.
+        /// </summary>
+        private static void NewNodeComponentPrefix(PowerSystem __instance, int entityId, ref float conn,
+            ref float cover)
+        {
+            if (!_armed || _pendingEntity != entityId || _pendingQuality <= 0)
+            {
+                return;
+            }
+            float factor = QualityMath.FeatureFactorFrom(_pendingQuality,
+                QualityConfig.PowerRangeBonus != null && QualityConfig.PowerRangeBonus.Value,
+                QualityConfig.SpeedBonusIsCurve, QualityConfig.SpeedPerPointClamped,
+                QualityConfig.MaxSpeedBonusClamped);
+            if (!(factor > 0f) || float.IsNaN(factor))
+            {
+                factor = 1f;
+            }
+            if (factor > 1f)
+            {
+                conn *= factor;
+                cover *= factor;
+                _applied++;
+            }
+            _pendingEntity = -1;
+            _pendingQuality = 0;
+        }
+
+        /// <summary>
+        /// v0.22.0 (Q-H6): one-shot per planet sweep for nodes that were loaded from a save (their
+        /// quality was restored after the node was created). Runs on the main thread from
+        /// Plugin.Tick, never from a PowerSystem worker tick, so writing PlanetsDone and calling
+        /// RefreshPowerNodes is safe.
+        /// </summary>
+        public static void Tick()
         {
             if (!_armed)
             {
@@ -120,42 +192,46 @@ namespace DSPQualitySystem.Patches
             }
             try
             {
-                EnsurePlanet(__instance);
+                GameData data = GameMain.data;
+                if (data == null || data.factories == null)
+                {
+                    return;
+                }
+                for (int i = 0; i < data.factories.Length; i++)
+                {
+                    PlanetFactory factory = data.factories[i];
+                    if (factory == null || factory.planet == null || factory.powerSystem == null)
+                    {
+                        continue;
+                    }
+                    int planetId = factory.planetId;
+                    if (planetId < 0 || !PlanetsDone.Add(planetId))
+                    {
+                        continue;
+                    }
+                    _planets++;
+                    PowerSystem powerSystem = factory.powerSystem;
+                    if (powerSystem.nodePool == null)
+                    {
+                        continue;
+                    }
+                    int cursor = powerSystem.nodeCursor;
+                    for (int nodeId = 0; nodeId < cursor && nodeId < powerSystem.nodePool.Length; nodeId++)
+                    {
+                        PowerNodeComponent node = powerSystem.nodePool[nodeId];
+                        if (node.id != nodeId || node.entityId <= 0)
+                        {
+                            continue;
+                        }
+                        ApplyOne(factory, planetId, node.entityId, nodeId);
+                    }
+                    RefreshModel(factory);
+                }
             }
             catch (Exception e)
             {
                 P5Common.WarnOnce("powerrange.tick", e.ToString());
             }
-        }
-
-        private static void EnsurePlanet(PowerSystem powerSystem)
-        {
-            if (powerSystem == null)
-            {
-                return;
-            }
-            PlanetFactory factory = powerSystem.factory;
-            if (factory == null || factory.planet == null || powerSystem.nodePool == null)
-            {
-                return;
-            }
-            int planetId = factory.planetId;
-            if (planetId < 0 || !PlanetsDone.Add(planetId))
-            {
-                return;
-            }
-            _planets++;
-            int cursor = powerSystem.nodeCursor;
-            for (int nodeId = 0; nodeId < cursor && nodeId < powerSystem.nodePool.Length; nodeId++)
-            {
-                PowerNodeComponent node = powerSystem.nodePool[nodeId];
-                if (node.id != nodeId || node.entityId <= 0)
-                {
-                    continue;
-                }
-                ApplyOne(factory, planetId, node.entityId, nodeId);
-            }
-            RefreshModel(factory);
         }
 
         /// <summary>

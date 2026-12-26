@@ -67,6 +67,26 @@ namespace DSPQualitySystem
                 "Bonus - ejector and silo launch speed",
                 "true = 建筑品质点数提高电磁轨道弹射器和垂直发射井的发射速度（内置曲线，10 点 = 2.00×）；false = 原版发射速度。修改后重启游戏生效。",
                 "true = building quality points increase EM ejector and vertical silo launch speed (built-in curve, 10 points = 2.00x); false = vanilla launch speed. Restart the game after changing.");
+            Option(mod, "sprayUsesPreset",
+                "平衡-增产剂喷涂次数",
+                "Balance - spray uses per catalyst",
+                "vanilla = 原版 12/24/60 次；balanced = 4/8/16 次（默认）；hardcore = 1/1/1 次。修改后重启游戏生效。",
+                "vanilla = 12/24/60 uses; balanced = 4/8/16 (default); hardcore = 1/1/1. Restart the game after changing.");
+            Option(mod, "qualityCurve",
+                "平衡-品质曲线",
+                "Balance - quality curve",
+                "smooth = 平滑曲线（默认，0/5/10/15/22/30/40/52/65/80/100%）；classic = 经典曲线。修改后重启游戏生效。",
+                "smooth = the smooth curve (default, 0/5/10/15/22/30/40/52/65/80/100%); classic = the old curve. Restart the game after changing.");
+            Option(mod, "consumePriorityMode",
+                "操作-建造消耗优先级",
+                "Controls - build consume priority",
+                "auto / high / low / zero：优先高品、优先低品或仅用 0 品；游戏内热键可循环切换。",
+                "auto / high / low / zero: prefer high quality, prefer low quality or use only 0-point items; cycle in game with the hotkey.");
+            Option(mod, "consumePriorityHotkey",
+                "操作-消耗优先级热键",
+                "Controls - consume priority hotkey",
+                "切换消耗优先级的热键，如 LeftAlt+Q、F8、LeftCtrl+Q。",
+                "Hotkey that cycles the consume priority, e.g. LeftAlt+Q, F8, LeftCtrl+Q.");
             Option(mod, "sprayerIncBonus",
                 "品质加成-喷涂机额外品质点",
                 "Bonus - spray coater extra quality point",

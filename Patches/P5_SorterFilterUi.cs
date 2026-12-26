@@ -155,33 +155,17 @@ namespace DSPQualitySystem.Patches
                     return;
                 }
 
-                // Reuse the vanilla item name when the game has already written it, otherwise look
-                // the filter up ourselves (the vanilla caption is "设置过滤器" while filter == 0).
-                string name = null;
-                try
+                // v0.22.0 (Q-H2): rebuild the caption from the ORIGINAL item name (or "任意物品"),
+                // never from the current label. The old code appended "  品质≥N" to whatever was
+                // already there, so a filter-less sorter grew by one suffix every frame (60x/s).
+                // Write only when the text actually changed.
+                string name = BaseFilterName(__instance);
+                string text = QualityMath.SorterFilterText(name, min);
+                if (__instance.filterText.text != text)
                 {
-                    InserterComponent inserter = __instance.factory.factorySystem.inserterPool[__instance.inserterId];
-                    if (inserter.filter != 0)
-                    {
-                        ItemProto proto = LDB.items.Select(inserter.filter);
-                        if (proto != null)
-                        {
-                            name = proto.name;
-                        }
-                    }
+                    __instance.filterText.text = text;
+                    _texts++;
                 }
-                catch (Exception)
-                {
-                    // fall back to the caption the vanilla window already produced
-                }
-
-                if (name == null)
-                {
-                    name = __instance.filterText.text;
-                }
-
-                __instance.filterText.text = QualityMath.SorterFilterText(name, min);
-                _texts++;
             }
             catch (Exception e)
             {
@@ -283,8 +267,7 @@ namespace DSPQualitySystem.Patches
                 _clicks++;
                 if (window.filterText != null)
                 {
-                    string name = window.filterText.text;
-                    window.filterText.text = QualityMath.SorterFilterText(name, next);
+                    window.filterText.text = QualityMath.SorterFilterText(BaseFilterName(window), next);
                 }
 
                 QualityEnv.LogInfo(Tag + "ui threshold p=" + planetId + " e=" + entityId
@@ -293,6 +276,49 @@ namespace DSPQualitySystem.Patches
             catch (Exception e)
             {
                 WarnOnce("sorterfilter.ui.click", e);
+            }
+        }
+
+        /// <summary>v0.22.0 (Q-H2): the item name without any quality suffix.</summary>
+        private static string BaseFilterName(UIInserterWindow window)
+        {
+            try
+            {
+                InserterComponent inserter = window.factory.factorySystem.inserterPool[window.inserterId];
+                if (inserter.filter != 0)
+                {
+                    ItemProto proto = LDB.items.Select(inserter.filter);
+                    if (proto != null && !string.IsNullOrEmpty(proto.name))
+                    {
+                        return proto.name;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // fall through to the generic caption
+            }
+            return "任意物品";
+        }
+
+        /// <summary>v0.22.0 (Q-H2): called from Plugin.OnDestroyed; drop the right-click handler
+        /// from the pooled window so a live window never calls back into an unloaded plugin.</summary>
+        internal static void Shutdown()
+        {
+            try
+            {
+                _armed = false;
+                _warned = false;
+                UIGame uiGame = UIRoot.instance == null ? null : UIRoot.instance.uiGame;
+                UIInserterWindow window = uiGame == null ? null : uiGame.inserterWindow;
+                if (window != null && window.filterButton != null)
+                {
+                    window.filterButton.onRightClick -= OnFilterRightClick;
+                }
+            }
+            catch (Exception)
+            {
+                // teardown is best-effort
             }
         }
 
