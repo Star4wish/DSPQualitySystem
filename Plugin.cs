@@ -49,7 +49,7 @@ namespace DSPQualitySystem
                 Mod.SetDisplayName(QualityLocalization.TitleKey);
                 // Gameplay/balance-changing mod: keep local + platform achievements, block only
                 // competitive galaxy/leaderboard uploads through DSPCore's achievement policy.
-                Mod.BlockCompetitiveUpload();
+                Mod.SetCompetitiveUploadBlocked();
                 QualityLocalization.Register(Mod);
                 QualityConfig.Init(Mod);
 
@@ -80,7 +80,19 @@ namespace DSPQualitySystem
                 // of <save>.dspcore; Import restores it in CoreLoadOrder.Postload; IntoOtherSave
                 // clears in-memory/runtime quality state on a new game, a foreign save or a
                 // missing/corrupt block.
-                Mod.Save(QualitySave.ExportSidecar, QualitySave.ImportSidecar, QualitySave.IntoOtherSave);
+                Mod.Save.Register(
+                    load: reader =>
+                    {
+                        if (reader == null)
+                        {
+                            QualitySave.IntoOtherSave();
+                        }
+                        else
+                        {
+                            QualitySave.ImportSidecar(reader);
+                        }
+                    },
+                    save: QualitySave.ExportSidecar);
                 Log.LogInfo("[QSystem][save] DSPCore sidecar save handler registered (GUID=" + Mod.Guid
                     + ", order=Postload)");
             }
@@ -185,7 +197,10 @@ namespace DSPQualitySystem
 
             try
             {
-                DSPCore.Errors.ReportException(GUID, e, new ErrorDiagnosticContext(context));
+                if (Mod != null)
+                {
+                    Mod.ReportException(e, new ErrorDiagnosticContext(context));
+                }
             }
             catch (Exception)
             {

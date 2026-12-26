@@ -11,13 +11,13 @@ using DSPQualitySystem.Save;
 namespace DSPQualitySystem.OfflineTests
 {
     /// <summary>
-    /// v0.21.0: offline migration audit. Verifies the DSPCore 0.2.0 adoption at the source,
+    /// v0.21.0: offline migration audit. Verifies the DSPCore 0.3.0 adoption at the source,
     /// project, manifest and (when built) PE-metadata level, without launching the game.
     /// </summary>
     internal static partial class Program
     {
         private const string ExpectedDspCoreSha256 =
-            "C012B06B72F70F653664C62D83BAD51D5BDFA228CE8E560ACE36D8FB9052BCB2";
+            "6C438A3042DDC9305547763DA9E377075DAE1778BCDDBA18CB132896E8CF906E";
 
         private static void CheckMigrationBindingsAudit()
         {
@@ -29,10 +29,12 @@ namespace DSPQualitySystem.OfflineTests
                 "migration audit: Plugin must depend on DSPCorePlugin.PluginGuid");
             Assert(plugin.Contains("DspCore.Bind(this)"),
                 "migration audit: Plugin.Awake must bind via DspCore.Bind(this)");
-            Assert(plugin.Contains("Mod.SetDisplayName(") && plugin.Contains("Mod.BlockCompetitiveUpload()"),
+            Assert(plugin.Contains("Mod.SetDisplayName(") && plugin.Contains("Mod.SetCompetitiveUploadBlocked()"),
                 "migration audit: mod display name and competitive-upload policy must go through ModContext");
-            Assert(plugin.Contains("Mod.Save(QualitySave.ExportSidecar, QualitySave.ImportSidecar, QualitySave.IntoOtherSave)"),
-                "migration audit: save adapter must be registered through ModContext.Save");
+            Assert(plugin.Contains("Mod.Save.Register(") && plugin.Contains("load: reader =>")
+                && plugin.Contains("QualitySave.IntoOtherSave()") && plugin.Contains("QualitySave.ImportSidecar(reader)")
+                && plugin.Contains("save: QualitySave.ExportSidecar"),
+                "migration audit: save adapter must be registered through ModContext.Save.Register(load, save)");
             Assert(plugin.Contains("Lifecycle.OnUpdate(Tick)") && plugin.Contains("Lifecycle.OnDestroyed(OnDestroyed)"),
                 "migration audit: tick and teardown must use DSPCore Lifecycle");
             Assert(!plugin.Contains("private void Update()"),
@@ -98,11 +100,11 @@ namespace DSPQualitySystem.OfflineTests
             string localization = MigrationRead(root, "QualityLocalization.cs");
 
             Assert(config.Contains("using DSPCore;"), "migration audit: QualityConfig must use DSPCore");
-            Assert(config.Contains("mod.OptionsSection(Section).ForSettingsPage()"),
+            Assert(config.Contains("mod.OptionsSection(Section).ShowInSettings()"),
                 "migration audit: the [quality] section must be an OptionsSection exposed on the Mod settings page");
             Assert(!config.Contains("cfg.Bind(") && !config.Contains(".BoxedValue") && !config.Contains("FindEntry("),
                 "migration audit: QualityConfig must not hand-bind BepInEx ConfigEntry values");
-            Assert(MigrationRead(root, "Patches/P6_ItemQualityBadges.cs").Contains("QualityConfig.ItemQualityBadges.Changed += OnSettingChanged"),
+            Assert(MigrationRead(root, "Patches/P6_ItemQualityBadges.cs").Contains("QualityConfig.ItemQualityBadges.OnChanged(OnSettingChanged)"),
                 "migration audit: badge toggle must subscribe to DSPCore OptionEntry.Changed");
 
             int present = 0;
@@ -154,13 +156,14 @@ namespace DSPQualitySystem.OfflineTests
             Assert(present == 20, "migration audit: expected 20 DSPCore option bindings, got " + present);
             Assert(QualityConfigText.PlayerEntries.Length == 20,
                 "migration audit: player cfg must keep exactly 20 entries (16 + spray/curve/consume x4)");
-            Assert(localization.Contains("mod.Text(TitleKey, \"zh-CN\"") && localization.Contains("mod.Text(TitleKey, \"en-US\""),
+            Assert(localization.Contains("mod.Localization.SetText(TitleKey, \"zh-CN\"") && localization.Contains("mod.Localization.SetText(TitleKey, \"en-US\""),
                 "migration audit: mod title must be registered in both zh-CN and en-US via ModContext.Text");
             Assert(localization.Contains("mod.Localization.SetDefaultLanguage(\"zh-CN\")"),
                 "migration audit: localization default language must be registered through DSPCore");
             Assert(localization.Contains("OptionNameKey") && localization.Contains("OptionTipKey")
-                && config.Contains("entry.ShowInSettings(QualityLocalization.OptionNameKey(key), order, true)")
-                && config.Contains("entry.Tooltip = QualityLocalization.OptionTipKey(key)"),
+                && config.Contains("entry.DisplayName(QualityLocalization.OptionNameKey(key))")
+                && config.Contains(".Tooltip(QualityLocalization.OptionTipKey(key))")
+                && config.Contains(".ShowInSettings();"),
                 "migration audit: option labels/tooltips must use DSPCore localization keys");
         }
 
@@ -191,21 +194,21 @@ namespace DSPQualitySystem.OfflineTests
             string refDll = Path.Combine(root, "refs", "DSPCore.dll");
             Assert(File.Exists(refDll), "migration audit: dev reference refs\\DSPCore.dll must exist");
             byte[] refBytes = File.ReadAllBytes(refDll);
-            Assert(refBytes.Length == 1425920, "migration audit: refs\\DSPCore.dll size must be the official 1425920 bytes");
+            Assert(refBytes.Length == 1835520, "migration audit: refs\\DSPCore.dll size must be the official 1835520 bytes");
             string hash;
             using (SHA256 sha = SHA256.Create())
             {
                 hash = BitConverter.ToString(sha.ComputeHash(refBytes)).Replace("-", "");
             }
             Assert(string.Equals(hash, ExpectedDspCoreSha256, StringComparison.Ordinal),
-                "migration audit: refs\\DSPCore.dll must be the official DSPCore 0.2.0 DLL, got " + hash);
+                "migration audit: refs\\DSPCore.dll must be the official DSPCore 0.3.0 DLL, got " + hash);
 
             string plugin = MigrationRead(root, "Plugin.cs");
             Assert(plugin.Contains("VERSION = \"0.21.0\""), "migration audit: Plugin.VERSION must be 0.21.0");
             string manifest = MigrationRead(root, "tools/r2/manifest.template.json");
-            Assert(manifest.Contains("\"DSPModding-DSPCore-0.2.0\"")
+            Assert(manifest.Contains("\"DSPModding-DSPCore-0.3.0\"")
                 && manifest.Contains("\"xiaoye97-BepInEx-5.4.17\""),
-                "migration audit: r2 manifest must depend on BepInEx 5.4.17 and DSPCore 0.2.0");
+                "migration audit: r2 manifest must depend on BepInEx 5.4.17 and DSPCore 0.3.0");
             Assert(!manifest.Contains("CommonAPI") && !manifest.Contains("LDBTool") && !manifest.Contains("DSPModSave"),
                 "migration audit: r2 manifest must not list old frameworks");
             Assert(manifest.Contains("\"version_number\": \"{{VERSION}}\""),

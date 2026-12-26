@@ -24,8 +24,8 @@ namespace DSPQualitySystem
         internal static void Register(ModContext mod)
         {
             mod.Localization.SetDefaultLanguage("zh-CN");
-            mod.Text(TitleKey, "zh-CN", "DSP 品质系统");
-            mod.Text(TitleKey, "en-US", "DSP Quality System");
+            mod.Localization.SetText(TitleKey, "zh-CN", "DSP 品质系统");
+            mod.Localization.SetText(TitleKey, "en-US", "DSP Quality System");
 
             Option(mod, "isolateBuildingStacks",
                 "隔离-背包建筑分格",
@@ -131,10 +131,10 @@ namespace DSPQualitySystem
 
         private static void Option(ModContext mod, string key, string nameZh, string nameEn, string tipZh, string tipEn)
         {
-            mod.Text(OptionNameKey(key), "zh-CN", nameZh);
-            mod.Text(OptionNameKey(key), "en-US", nameEn);
-            mod.Text(OptionTipKey(key), "zh-CN", tipZh);
-            mod.Text(OptionTipKey(key), "en-US", tipEn);
+            mod.Localization.SetText(OptionNameKey(key), "zh-CN", nameZh);
+            mod.Localization.SetText(OptionNameKey(key), "en-US", nameEn);
+            mod.Localization.SetText(OptionTipKey(key), "zh-CN", tipZh);
+            mod.Localization.SetText(OptionTipKey(key), "en-US", tipEn);
         }
     }
 }

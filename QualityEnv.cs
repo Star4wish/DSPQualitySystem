@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using DSPCore;
 
 namespace DSPQualitySystem
 {
@@ -272,7 +273,10 @@ namespace DSPQualitySystem
                 {
                     try
                     {
-                        DSPCore.Diagnostics.Warn(Plugin.GUID, "qualitysystem." + warning.Key, warning.Message);
+                        if (Plugin.Mod != null)
+                        {
+                            Plugin.Mod.Warn("qualitysystem." + warning.Key, warning.Message);
+                        }
                     }
                     catch (Exception)
                     {

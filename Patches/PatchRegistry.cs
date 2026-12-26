@@ -19,7 +19,7 @@ namespace DSPQualitySystem.Patches
             mod.Patch(
                 id: Plugin.GUID + ":game-hooks",
                 apply: () => InstallGameHooks(harmony, host),
-                description: "DSP Quality System 游戏级 Harmony 补丁（品质数表 / 生产采集 / 建造 / 过滤 / 视觉）");
+                p => p.Description = "DSP Quality System 游戏级 Harmony 补丁（品质数表 / 生产采集 / 建造 / 过滤 / 视觉）");
         }
 
         private static void InstallGameHooks(Harmony harmony, UnityEngine.GameObject host)
@@ -206,7 +206,10 @@ namespace DSPQualitySystem.Patches
 
             try
             {
-                DSPCore.Errors.ReportException(Plugin.GUID, e, new ErrorDiagnosticContext(context));
+                if (Plugin.Mod != null)
+                {
+                    Plugin.Mod.ReportException(e, new ErrorDiagnosticContext(context));
+                }
             }
             catch (Exception)
             {

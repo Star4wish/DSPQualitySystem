@@ -289,7 +289,7 @@ namespace DSPQualitySystem
             // drift apart. Defaults stay literal here and match QualityConfigText.PlayerEntries[*].DefaultText.
             // v0.21.0: one DSPCore OptionSection owns all 16 keys in the original [quality] section and
             // binds them to the plugin's existing ConfigFile (BepInEx\config\dsp.qualitysystem.cfg).
-            OptionSection quality = mod.OptionsSection(Section).ForSettingsPage();
+            OptionSection quality = mod.OptionsSection(Section).ShowInSettings();
             // ---- isolation ----
             IsolateBuildingStacks = Present(quality.BindBool("isolateBuildingStacks", true,
                 QualityConfigText.DescriptionOf("isolateBuildingStacks")), "isolateBuildingStacks", 10);
@@ -349,8 +349,11 @@ namespace DSPQualitySystem
         /// </summary>
         private static OptionEntry<T> Present<T>(OptionEntry<T> entry, string key, int order)
         {
-            entry.ShowInSettings(QualityLocalization.OptionNameKey(key), order, true);
-            entry.Tooltip = QualityLocalization.OptionTipKey(key);
+            entry.DisplayName(QualityLocalization.OptionNameKey(key))
+                .Tooltip(QualityLocalization.OptionTipKey(key))
+                .Order(order)
+                .CanReset(true)
+                .ShowInSettings();
             return entry;
         }
 

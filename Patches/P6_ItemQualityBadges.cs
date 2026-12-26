@@ -45,6 +45,7 @@ namespace DSPQualitySystem.Patches
             typeof(UIStorageGrid).GetField("storage", AnyInstance);
 
         private static bool _armed;
+        private static IDisposable _optionSubscription;
         private static string _reason = "not applied yet";
         private static long _gridRefreshes;
         private static long _handRefreshes;
@@ -100,9 +101,9 @@ namespace DSPQualitySystem.Patches
                 _reason = null;
                 if (QualityConfig.ItemQualityBadges != null)
                 {
-                    // v0.21.0: DSPCore OptionEntry<T>.Changed (Action<T>) replaces BepInEx's
-                    // ConfigEntry.SettingChanged (EventHandler).
-                    QualityConfig.ItemQualityBadges.Changed += OnSettingChanged;
+                    // v0.23.0: DSPCore 0.3.0 OptionEntry<T> uses OnChanged(Action<T>) returning
+                    // a disposable subscription; keep it for Shutdown.
+                    _optionSubscription = QualityConfig.ItemQualityBadges.OnChanged(OnSettingChanged);
                 }
                 Info("patch registered: UIStorageGrid.OnStorageSizeChanged + "
                     + "OnStorageContentChanged + UIHandTip._OnUpdate postfixes "
@@ -239,9 +240,10 @@ namespace DSPQualitySystem.Patches
         {
             try
             {
-                if (QualityConfig.ItemQualityBadges != null)
+                if (_optionSubscription != null)
                 {
-                    QualityConfig.ItemQualityBadges.Changed -= OnSettingChanged;
+                    _optionSubscription.Dispose();
+                    _optionSubscription = null;
                 }
                 // v0.22.0 (Q-M1): actually destroy the badge objects, not just unsubscribe. The
                 // old Shutdown left every badge Text alive until its window was destroyed.
