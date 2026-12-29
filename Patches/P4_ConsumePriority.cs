@@ -46,6 +46,8 @@ namespace DSPQualitySystem.Patches
         private static bool _hotkeyShift;
         private static GameObject _hudRoot;
         private static Text _hudText;
+        private static CanvasScaler _hudScaler;
+        private static int _hudLayoutHeight;
 
         private static bool _armed;
         private static bool _warnedInstall;
@@ -233,7 +235,87 @@ namespace DSPQualitySystem.Patches
             P5_ConsumeLog.Info("[QSystem][consume] mode=" + ModeKey(_mode));
         }
 
-        /// <summary>v0.22.0 (§3.3d): main-thread per-frame hook from Plugin.Tick: hotkey + HUD badge.</summary>
+        /// <summary>
+        /// A loaded, playable game only. The main menu runs a GameMain "menu demo" where
+        /// GameMain.data is already non-null, which is why the old `GameMain.data != null` gate
+        /// created the badge over the title screen.
+        /// </summary>
+        private static bool InGame()
+        {
+            try
+            {
+                if (GameMain.instance == null || GameMain.instance.isMenuDemo || DSPGame.IsMenuDemo)
+                {
+                    return false;
+                }
+                if (!GameMain.isRunning || GameMain.isLoading || GameMain.isEnded)
+                {
+                    return false;
+                }
+                if (GameMain.data == null || GameMain.mainPlayer == null)
+                {
+                    return false;
+                }
+                UIRoot root = UIRoot.instance;
+                return root != null && root.uiGame != null;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static void SetHudVisible(bool visible)
+        {
+            try
+            {
+                if (_hudRoot != null && _hudRoot.activeSelf != visible)
+                {
+                    _hudRoot.SetActive(visible);
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        /// <summary>
+        /// Keep the badge's canvas scale in sync with the game's own UI canvas
+        /// (UICanvasScalerHandler scales by uiLayoutHeight, height-matched), so the 64 px top
+        /// offset lands in the same place the tech-tree tabs/research-queue use at any resolution.
+        /// </summary>
+        private static void SyncHudScale()
+        {
+            if (_hudScaler == null)
+            {
+                return;
+            }
+            int height = 1080;
+            try
+            {
+                height = UICanvasScalerHandler.uiLayoutHeight;
+            }
+            catch (Exception)
+            {
+            }
+            if (height < 480)
+            {
+                height = 1080;
+            }
+            if (height == _hudLayoutHeight)
+            {
+                return;
+            }
+            _hudLayoutHeight = height;
+            _hudScaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            _hudScaler.referenceResolution = new Vector2(height, height);
+            _hudScaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            _hudScaler.matchWidthOrHeight = 1f;
+        }
+
+        /// <summary>v0.22.0 (§3.3d): main-thread per-frame hook from Plugin.Tick: hotkey + HUD badge.
+        /// The badge and hotkey are in-game only: the main menu, loading screens and other
+        /// non-game scenes hide the badge instead of creating it.</summary>
         internal static void Tick()
         {
             try
@@ -242,8 +324,9 @@ namespace DSPQualitySystem.Patches
                 {
                     return;
                 }
-                if (GameMain.data == null)
+                if (!InGame())
                 {
+                    SetHudVisible(false);
                     return;
                 }
                 if (HotkeyPressed())
@@ -251,6 +334,8 @@ namespace DSPQualitySystem.Patches
                     CycleMode();
                 }
                 EnsureHud();
+                SyncHudScale();
+                SetHudVisible(true);
                 if (_hudText != null)
                 {
                     string label = ModeDisplayName(_mode) + "  [" + _hotkeySpec + "]";
@@ -283,16 +368,23 @@ namespace DSPQualitySystem.Patches
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 9990;
             CanvasScaler scaler = canvasObject.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            // The game's UI units: referenceResolution=(uiLayoutHeight, uiLayoutHeight),
+            // height-matched (UICanvasScalerHandler.SetCanvas). Synced again in Tick in case the
+            // player changes the UI layout height.
+            _hudScaler = scaler;
+            _hudLayoutHeight = 0;
+            SyncHudScale();
             var textObject = new GameObject("ConsumeHudText");
             textObject.transform.SetParent(canvasObject.transform, false);
             RectTransform rect = textObject.AddComponent<RectTransform>();
             rect.anchorMin = new Vector2(0f, 1f);
             rect.anchorMax = new Vector2(0f, 1f);
             rect.pivot = new Vector2(0f, 1f);
-            rect.anchoredPosition = new Vector2(16f, -16f);
-            rect.sizeDelta = new Vector2(460f, 32f);
+            // Tech-tree page tabs occupy the top 0-60 px and the tech-tree research queue starts
+            // at 90 px (in game UI units); keep the badge in the 60-90 px gap so it no longer
+            // covers the tab buttons. 24 px tall centers the 18 px line inside that gap.
+            rect.anchoredPosition = new Vector2(16f, -64f);
+            rect.sizeDelta = new Vector2(460f, 24f);
             Text text = textObject.AddComponent<Text>();
             text.font = P6_ItemQualityBadges.ResolveFont(null);
             text.fontSize = 18;
@@ -322,6 +414,8 @@ namespace DSPQualitySystem.Patches
             }
             _hudRoot = null;
             _hudText = null;
+            _hudScaler = null;
+            _hudLayoutHeight = 0;
         }
 
         private static bool InConsumeWindow

@@ -2877,5 +2877,25 @@ Lead 实机复核（m02553）报告两处仍未修复：
 - 修复：`CollectShared` 对每个产品 id 在键不存在时也登记一个 `CountBefore = 0` 的占位 Entry（`Dict` 指向字典、`SharedArray = null`）；postfix 的 `CurrentCount` 会取调用后新建的数组，`delta = 新数量`，正常取池点并写入。
 - 验证：`SHIPSTORE count 251 inc 0 → 253 inc 8 → 255 inc 16`，最终 `count 276→279 inc 100→112`（4 点/件）；`shared=102 elevator=98` 持续；无异常。
 
+## 27.38 左上角消耗优先级 HUD：进入游戏后才出现 + 下移避开科技页签（2026-12-29）
+
+### 27.38.1 实机反馈
+- 主菜单标题屏左上角就显示“优先高品 [LeftAlt+Q]”；进入游戏开科技树（T）后该提示压住“科技 / 升级”两个页签的点击区。
+
+### 27.38.2 根因
+- `P4_ConsumePriority.Tick` 只用 `GameMain.data != null` 作门槛；主菜单的菜单演示（`GameMain.instance.isMenuDemo`）同样会创建 `GameMain.data`，所以 HUD 在建档前就 `EnsureHud()` 了。
+- HUD 文本固定在屏幕左上 `(16,-16)`；科技树 `top-bar` 的页签占顶部 0–60px（游戏 UI 单位），科技树 `research-queue` 从 90px 起，正常游戏 `Research Queue` 占 30–90px。
+
+### 27.38.3 修复
+- `Patches/P4_ConsumePriority.cs`：
+  - 新增 `InGame()`：`GameMain.instance != null && !isMenuDemo && !DSPGame.IsMenuDemo && isRunning && !isLoading && !isEnded && data/mainPlayer 非空 && UIRoot.uiGame 非空`；`Tick` 非游戏内只隐藏 HUD，进入游戏后才 `EnsureHud()`。
+  - HUD 的 `CanvasScaler` 改为跟随 `UICanvasScalerHandler.uiLayoutHeight`（`referenceResolution=(h,h)`、`matchWidthOrHeight=1`），与游戏 UI 同一坐标/缩放单位；`SyncHudScale()` 每帧跟踪，`uiLayoutHeight` 变化时同步。
+  - 文本移到 `(16,-64)`、`sizeDelta=(460,24)`，落在页签(0–60)与研究队列(90–150)之间的 60–90 空隙。
+- 部署 SHA256 `FED6FDB2218A51AAF3B7383106151BE98A9C3CB947DD29725955B18FE77F7924`（368,640 B）。
+
+### 27.38.4 验证
+- 构建 `BUILD OK`（0 警告 / 0 错误）；离线 `ALL PASS (97 checks)`。
+- 实机（1296×759 窗口）：主菜单 `logs/shot-20261229_103559.png` 左上角无 HUD；载入最新档 `logs/shot-20261229_103740.png` HUD 在 y≈64 正常显示；`dsp_open_panel tech_tree` 后 `logs/shot-20261229_104130.png` “科技/升级”页签完整可见、HUD 在页签下方，日志无 `consume.hud` 异常。
+
 
 
