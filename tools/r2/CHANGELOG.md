@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.23.0
+
+- **升级到 DSPCore 0.3.0**（前置依赖改为 `DSPModding-DSPCore-0.3.0`，编译引用 `refs\DSPCore.dll` 更新为官方 0.3.0，SHA256 `6C438A30…CF906E`）：
+  - 入口 API 适配：`Mod.SetCompetitiveUploadBlocked()`（原 `BlockCompetitiveUpload`）、`Mod.Save.Register(load, save)`（原 `Mod.Save(...)`）、`Mod.Patch(id, apply, p => p.Description = ...)`、`Mod.ReportException` / `Mod.Warn`（原 `DSPCore.Errors` / `DSPCore.Diagnostics`）、`Mod.Localization.SetText`（原 `mod.Text`）。
+  - 配置页 API 适配：`OptionSection.ShowInSettings()`、`OptionEntry.DisplayName/Tooltip/Order/CanReset/ShowInSettings()`；16 个开关的键名、默认值与 cfg 文本不变。
+- **消耗优先级 HUD 修复**（左上角「优先高品」提示）：
+  - 主菜单不再显示，进入游戏后才创建；打开科技树（T）时不再压住「科技 / 升级」页签。
+  - 提示下移到 (16,-64)，CanvasScaler 跟随 `UICanvasScalerHandler.uiLayoutHeight`，与游戏 UI 同坐标/缩放单位。
+- 版本号统一为 0.23.0（`Plugin.VERSION`、csproj `Version/AssemblyVersion/FileVersion`、R2 manifest）。
+
 ## 0.21.0
 
 - **DSPCore 0.2.0 原生迁移**：

@@ -171,9 +171,9 @@ namespace DSPQualitySystem.OfflineTests
         {
             string root = MigrationRepoRoot();
             string csproj = MigrationRead(root, "DSPQualitySystem.csproj");
-            Assert(csproj.Contains("<Version>0.21.0</Version>")
-                && csproj.Contains("<AssemblyVersion>0.21.0.0</AssemblyVersion>"),
-                "migration audit: csproj version must be 0.21.0");
+            Assert(csproj.Contains("<Version>0.23.0</Version>")
+                && csproj.Contains("<AssemblyVersion>0.23.0.0</AssemblyVersion>"),
+                "migration audit: csproj version must be 0.23.0");
             Assert(csproj.Contains("<Reference Include=\"DSPCore\">")
                 && csproj.Contains("<HintPath>$(MSBuildThisFileDirectory)refs\\DSPCore.dll</HintPath>"),
                 "migration audit: csproj must reference refs\\DSPCore.dll");
@@ -204,7 +204,7 @@ namespace DSPQualitySystem.OfflineTests
                 "migration audit: refs\\DSPCore.dll must be the official DSPCore 0.3.0 DLL, got " + hash);
 
             string plugin = MigrationRead(root, "Plugin.cs");
-            Assert(plugin.Contains("VERSION = \"0.21.0\""), "migration audit: Plugin.VERSION must be 0.21.0");
+            Assert(plugin.Contains("VERSION = \"0.23.0\""), "migration audit: Plugin.VERSION must be 0.23.0");
             string manifest = MigrationRead(root, "tools/r2/manifest.template.json");
             Assert(manifest.Contains("\"DSPModding-DSPCore-0.3.0\"")
                 && manifest.Contains("\"xiaoye97-BepInEx-5.4.17\""),
@@ -234,8 +234,8 @@ namespace DSPQualitySystem.OfflineTests
                     refs.Add(md.GetString(md.GetAssemblyReference(handle).Name));
                 }
             }
-            Assert(version != null && version.Major == 0 && version.Minor == 21,
-                "migration audit: built DLL version must be 0.21.x, got " + version);
+            Assert(version != null && version.Major == 0 && version.Minor == 23,
+                "migration audit: built DLL version must be 0.23.x, got " + version);
             Assert(refs.Contains("DSPCore"), "migration audit: built DLL must reference DSPCore");
             Assert(!refs.Exists(n => n.IndexOf("CommonAPI", StringComparison.OrdinalIgnoreCase) >= 0
                 || n.IndexOf("LDBTool", StringComparison.OrdinalIgnoreCase) >= 0

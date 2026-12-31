@@ -2,7 +2,7 @@
 
 > **给戴森球计划加一套 0–10 级的品质玩法：喷涂是起点，采矿是保底，生产能升品；好料造出好建筑，好建筑再造出更好的货。**
 
-适用于 **Dyson Sphere Program 0.10.35 + BepInEx 5** ｜ 当前版本 **v0.21.0** ｜ 需要前置 **DSPCore 0.2.0**
+适用于 **Dyson Sphere Program 0.10.35 + BepInEx 5** ｜ 当前版本 **v0.23.0** ｜ 需要前置 **DSPCore 0.3.0**
 
 不新增物品、不新增配方、不需要新建筑。品质点数保存在存档里，跟着你的物品、建筑和产线一路流动。
 
@@ -262,10 +262,10 @@
 ### 安装
 
 1. 准备 **Dyson Sphere Program 0.10.35** 和 **BepInEx 5**。
-2. 安装前置 **DSPModding-DSPCore 0.2.0**。
+2. 安装前置 **DSPModding-DSPCore 0.3.0**。
 3. 在 r2modman／Thunderstore 搜索 **DSP Quality System** 一键安装，或手动把 `DSPQualitySystem.dll` 放到 `…\Dyson Sphere Program\BepInEx\plugins\DSPQualitySystem\`。
 
-**不再需要 CommonAPI、LDBTool、DSPModSave**。启动后可在 `BepInEx\LogOutput.log` 搜索 `[QSystem]`、`DSPCore 0.2.0` 和 `DSPCore sidecar` 确认加载。
+**不再需要 CommonAPI、LDBTool、DSPModSave**。启动后可在 `BepInEx\LogOutput.log` 搜索 `[QSystem]`、`DSPCore 0.3.0` 和 `DSPCore sidecar` 确认加载。
 
 ### 存档：一定要看
 
@@ -342,7 +342,7 @@ A：不新增物品和配方，对原版内容改动集中在数值表、生产�
 
 ## English Quick Guide
 
-**DSP Quality System** turns vanilla proliferator points into a **0–10 quality economy** for Dyson Sphere Program 0.10.35. No new items, recipes or buildings. Requires **DSPCore 0.2.0** (CommonAPI, LDBTool and DSPModSave are not needed).
+**DSP Quality System** turns vanilla proliferator points into a **0–10 quality economy** for Dyson Sphere Program 0.10.35. No new items, recipes or buildings. Requires **DSPCore 0.3.0** (CommonAPI, LDBTool and DSPModSave are not needed).
 
 - **Two kinds of quality:** *item quality* on cargo and building items, and *building quality* on placed machines. Building items inherit quality when produced; a placed building gets the quality of the building item actually consumed.
 - **Where points come from:** Spray coaters set **1 / 2 / 4 points** with Mk.I / II / III proliferator; one proliferator item now equals one spray use (tank still holds 600). Spraying never lowers quality; a 10-point coater can add +1 with 100% chance. Miners give `floor(building quality / 2)` points per ore deterministically (10 points → +5), including large mining machines and orbital collectors.

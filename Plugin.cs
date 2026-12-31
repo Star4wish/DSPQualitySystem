@@ -30,7 +30,7 @@ namespace DSPQualitySystem
     public class Plugin : BaseUnityPlugin
     {
         public const string GUID = "dsp.qualitysystem";
-        public const string VERSION = "0.21.0";
+        public const string VERSION = "0.23.0";
 
         internal static ManualLogSource Log;
         internal static ModContext Mod;
