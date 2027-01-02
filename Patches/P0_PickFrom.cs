@@ -53,20 +53,34 @@ namespace DSPQualitySystem.Patches
 
             try
             {
-                if ((EFactoryIOTargetType)(ioTargetTypedId & TypeMask) != EFactoryIOTargetType.Assembler)
+                EFactoryIOTargetType ioType = (EFactoryIOTargetType)(ioTargetTypedId & TypeMask);
+                if (ioType != EFactoryIOTargetType.Assembler && ioType != EFactoryIOTargetType.Lab)
                 {
                     return true;
                 }
 
                 FactorySystem system = __instance.factorySystem;
-                int assemblerId = (int)(ioTargetTypedId & IdMask);
-                if (system == null || system.assemblerPool == null
-                    || assemblerId <= 0 || assemblerId >= system.assemblerPool.Length)
+                int compId = (int)(ioTargetTypedId & IdMask);
+                int entityId;
+                if (ioType == EFactoryIOTargetType.Assembler)
                 {
-                    return true;
+                    if (system == null || system.assemblerPool == null
+                        || compId <= 0 || compId >= system.assemblerPool.Length)
+                    {
+                        return true;
+                    }
+                    entityId = system.assemblerPool[compId].entityId;
+                }
+                else
+                {
+                    if (system == null || system.labPool == null
+                        || compId <= 0 || compId >= system.labPool.Length)
+                    {
+                        return true;
+                    }
+                    entityId = system.labPool[compId].entityId;
                 }
 
-                int entityId = system.assemblerPool[assemblerId].entityId;
                 // v0.22.0 (§1 / MolecularHub): entityId 0 is a valid "free slot" component (the
                 // hub's 8 assembler slots all have entityId 0 and are identified by assemblerId).
                 // Vanilla PickFrom locks entityMutexs[0] and takes the product; rejecting <= 0
@@ -90,12 +104,34 @@ namespace DSPQualitySystem.Patches
 
                 lock (__instance.entityMutexs[entityId])
                 {
-                    // Re-read inside the lock: the pool may have been resized between the
-                    // entityId lookup above and taking the mutex.
-                    AssemblerComponent current = system.assemblerPool[assemblerId];
-                    int[] products = current.recipeExecuteData == null ? null : current.recipeExecuteData.products;
-                    int[] produced = current.produced;
-                    if (current.id <= 0 || products == null || produced == null)
+                    int[] products;
+                    int[] produced;
+                    if (ioType == EFactoryIOTargetType.Assembler)
+                    {
+                        // Re-read inside the lock: the pool may have been resized between the
+                        // entityId lookup above and taking the mutex.
+                        AssemblerComponent current = system.assemblerPool[compId];
+                        if (current.id <= 0)
+                        {
+                            __result = 0;
+                            return false;
+                        }
+                        products = current.recipeExecuteData == null ? null : current.recipeExecuteData.products;
+                        produced = current.produced;
+                    }
+                    else
+                    {
+                        LabComponent current = system.labPool[compId];
+                        if (current.id <= 0)
+                        {
+                            __result = 0;
+                            return false;
+                        }
+                        products = current.recipeExecuteData == null ? null : current.recipeExecuteData.products;
+                        produced = current.produced;
+                    }
+
+                    if (products == null || produced == null)
                     {
                         __result = 0;
                         return false;
@@ -103,14 +139,14 @@ namespace DSPQualitySystem.Patches
 
                     // Vanilla decrements produced[j] and returns products[j] while still holding the
                     // lock (:217988-218011). Taking the pooled quality point in the same critical
-                    // section keeps "one item == one point" atomic for this assembler; the only
+                    // section keeps "one item == one point" atomic for this machine; the only
                     // behavioural addition versus vanilla is this TakeOneProductInc call.
                     picked = PickProduct(products, produced, filter, needs);
                     if (picked > 0 && planetId > 0)
                     {
                         pickedInc = (byte)QualityData.TakeOneProductInc(planetId, entityId);
-                        // v0.16.0 (Bug 3): PickFrom decrements produced[] between two assembler
-                        // ticks; remember the pick so the assembler postfix can add it back to the
+                        // v0.16.0 (Bug 3): PickFrom decrements produced[] between two machine
+                        // ticks; remember the pick so the postfix can add it back to the
                         // produced[] delta instead of losing production to the quality pool.
                         QualityData.NoteProductPicked(planetId, entityId);
                     }

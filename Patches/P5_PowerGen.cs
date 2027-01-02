@@ -83,9 +83,34 @@ namespace DSPQualitySystem.Patches
                     Disable("no PowerGeneratorComponent.EnergyCap_* method could be patched");
                     return;
                 }
+                // Differentiated class bonuses: fuel thermal efficiency & gamma warmup/lens conservation.
+                MethodInfo fuelMethod = typeof(PowerGeneratorComponent).GetMethod("GenEnergyByFuel",
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null,
+                    new[] { typeof(long), typeof(int[]) }, null);
+                MethodInfo fuelPrefix = typeof(P5_PowerGen).GetMethod("FuelEfficiencyPrefix",
+                    BindingFlags.NonPublic | BindingFlags.Static);
+                if (fuelMethod != null && fuelPrefix != null)
+                {
+                    harmony.Patch(fuelMethod, prefix: new HarmonyMethod(fuelPrefix));
+                }
+
+                MethodInfo gammaMethod = typeof(PowerGeneratorComponent).GetMethod("GameTick_Gamma",
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null,
+                    new[]
+                    {
+                        typeof(bool), typeof(bool), typeof(bool), typeof(PlanetFactory),
+                        typeof(int[]), typeof(int[])
+                    }, null);
+                MethodInfo gammaPrefix = typeof(P5_PowerGen).GetMethod("GammaBonusPrefix",
+                    BindingFlags.NonPublic | BindingFlags.Static);
+                if (gammaMethod != null && gammaPrefix != null)
+                {
+                    harmony.Patch(gammaMethod, prefix: new HarmonyMethod(gammaPrefix));
+                }
+
                 _armed = true;
                 P5Common.Info("[QSystem][powergen] patch registered: PowerGeneratorComponent.EnergyCap_* "
-                    + "postfix=Postfix (capacity *= output factor) for " + _patched + "/" + Targets.Length + " methods");
+                    + "postfix=Postfix + fuel/gamma bonuses for " + _patched + "/" + Targets.Length + " methods");
                 P5Common.Info("[QSystem][powergen] armed: generator output bonus (powerGenBonus=True)");
             }
             catch (Exception e)
@@ -145,6 +170,70 @@ namespace DSPQualitySystem.Patches
             catch (Exception e)
             {
                 P5Common.WarnOnce("powergen.postfix", e.ToString());
+            }
+        }
+
+        private static void FuelEfficiencyPrefix(ref PowerGeneratorComponent __instance, ref long energy)
+        {
+            if (!_armed || energy <= 0L)
+            {
+                return;
+            }
+            try
+            {
+                if (!P5Common.Enabled || QualityConfig.PowerGenBonus == null || !QualityConfig.PowerGenBonus.Value)
+                {
+                    return;
+                }
+                bool viaEnv;
+                int planetId = P5Common.ResolvePlanetId(out viaEnv);
+                float factor = QualityData.PowerGenFactor(planetId, __instance.entityId);
+                if (factor > 1f)
+                {
+                    energy = QualityMath.FuelEnergyDeduction(energy, factor);
+                }
+            }
+            catch (Exception e)
+            {
+                P5Common.WarnOnce("powergen.fuel", e.ToString());
+            }
+        }
+
+        private static void GammaBonusPrefix(ref PowerGeneratorComponent __instance, bool useCata,
+            PlanetFactory factory)
+        {
+            if (!_armed)
+            {
+                return;
+            }
+            try
+            {
+                if (!P5Common.Enabled || QualityConfig.PowerGenBonus == null || !QualityConfig.PowerGenBonus.Value)
+                {
+                    return;
+                }
+                bool viaEnv;
+                int planetId = factory != null && factory.planet != null
+                    ? factory.planet.id
+                    : P5Common.ResolvePlanetId(out viaEnv);
+                float factor = QualityData.PowerGenFactor(planetId, __instance.entityId);
+                if (factor <= 1f)
+                {
+                    return;
+                }
+                if (__instance.warmup < 1f && __instance.warmupSpeed > 0f)
+                {
+                    __instance.warmupSpeed *= factor;
+                }
+                if (useCata && __instance.catalystPoint > 1
+                    && QualityRules.RollPercent(QualityMath.GammaLensSaveChance(factor)))
+                {
+                    __instance.catalystPoint++;
+                }
+            }
+            catch (Exception e)
+            {
+                P5Common.WarnOnce("powergen.gamma", e.ToString());
             }
         }
 

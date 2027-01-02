@@ -244,6 +244,9 @@ namespace DSPQualitySystem.Diag
                 typeof(void),
                 new[] { false, false, false });
             log.LogInfo("[Audit] " + Patches.P5_Sprayer.Describe());
+            log.LogInfo("[Audit] " + Patches.P6_SprayerCatalyst.Describe());
+            log.LogInfo("[Audit] " + Patches.P0_LabAssemble.Describe());
+            log.LogInfo("[Audit] " + Patches.P9_ClassBonuses.Describe());
 
             // v0.11.9 (task-19): the golden ring overlay is installed in Awake, state is final here.
             // (v0.15.0 removed the screen-space outline overlay.)

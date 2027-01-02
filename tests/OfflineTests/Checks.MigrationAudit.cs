@@ -31,10 +31,18 @@ namespace DSPQualitySystem.OfflineTests
                 "migration audit: Plugin.Awake must bind via DspCore.Bind(this)");
             Assert(plugin.Contains("Mod.SetDisplayName(") && plugin.Contains("Mod.SetCompetitiveUploadBlocked()"),
                 "migration audit: mod display name and competitive-upload policy must go through ModContext");
-            Assert(plugin.Contains("Mod.Save.Register(") && plugin.Contains("load: reader =>")
-                && plugin.Contains("QualitySave.IntoOtherSave()") && plugin.Contains("QualitySave.ImportSidecar(reader)")
-                && plugin.Contains("save: QualitySave.ExportSidecar"),
-                "migration audit: save adapter must be registered through ModContext.Save.Register(load, save)");
+            Assert(plugin.Contains("DspCoreCompat.RegisterSave(")
+                && plugin.Contains("QualitySave.ImportSidecar")
+                && plugin.Contains("QualitySave.ExportSidecar")
+                && plugin.Contains("QualitySave.IntoOtherSave"),
+                "migration audit: save adapter must be registered through DspCoreCompat.RegisterSave");
+            string compat = MigrationRead(root, "DspCoreCompat.cs");
+            Assert(compat.Contains("typeof(ModContext).GetProperty(\"Save\"")
+                && compat.Contains("\"Register\"")
+                && compat.Contains("typeof(ModExtensions)")
+                && compat.Contains("\"Save\"")
+                && compat.Contains("\"IntoOtherSave\""),
+                "migration audit: DspCoreCompat must support both ModContext.Save.Register and ModExtensions.Save");
             Assert(plugin.Contains("Lifecycle.OnUpdate(Tick)") && plugin.Contains("Lifecycle.OnDestroyed(OnDestroyed)"),
                 "migration audit: tick and teardown must use DSPCore Lifecycle");
             Assert(!plugin.Contains("private void Update()"),
@@ -171,9 +179,9 @@ namespace DSPQualitySystem.OfflineTests
         {
             string root = MigrationRepoRoot();
             string csproj = MigrationRead(root, "DSPQualitySystem.csproj");
-            Assert(csproj.Contains("<Version>0.23.0</Version>")
-                && csproj.Contains("<AssemblyVersion>0.23.0.0</AssemblyVersion>"),
-                "migration audit: csproj version must be 0.23.0");
+            Assert(csproj.Contains("<Version>0.24.0</Version>")
+                && csproj.Contains("<AssemblyVersion>0.24.0.0</AssemblyVersion>"),
+                "migration audit: csproj version must be 0.24.0");
             Assert(csproj.Contains("<Reference Include=\"DSPCore\">")
                 && csproj.Contains("<HintPath>$(MSBuildThisFileDirectory)refs\\DSPCore.dll</HintPath>"),
                 "migration audit: csproj must reference refs\\DSPCore.dll");
@@ -204,7 +212,7 @@ namespace DSPQualitySystem.OfflineTests
                 "migration audit: refs\\DSPCore.dll must be the official DSPCore 0.3.0 DLL, got " + hash);
 
             string plugin = MigrationRead(root, "Plugin.cs");
-            Assert(plugin.Contains("VERSION = \"0.23.0\""), "migration audit: Plugin.VERSION must be 0.23.0");
+            Assert(plugin.Contains("VERSION = \"0.24.0\""), "migration audit: Plugin.VERSION must be 0.24.0");
             string manifest = MigrationRead(root, "tools/r2/manifest.template.json");
             Assert(manifest.Contains("\"DSPModding-DSPCore-0.3.0\"")
                 && manifest.Contains("\"xiaoye97-BepInEx-5.4.17\""),
@@ -234,8 +242,8 @@ namespace DSPQualitySystem.OfflineTests
                     refs.Add(md.GetString(md.GetAssemblyReference(handle).Name));
                 }
             }
-            Assert(version != null && version.Major == 0 && version.Minor == 23,
-                "migration audit: built DLL version must be 0.23.x, got " + version);
+            Assert(version != null && version.Major == 0 && version.Minor == 24,
+                "migration audit: built DLL version must be 0.24.x, got " + version);
             Assert(refs.Contains("DSPCore"), "migration audit: built DLL must reference DSPCore");
             Assert(!refs.Exists(n => n.IndexOf("CommonAPI", StringComparison.OrdinalIgnoreCase) >= 0
                 || n.IndexOf("LDBTool", StringComparison.OrdinalIgnoreCase) >= 0

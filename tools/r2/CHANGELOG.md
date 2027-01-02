@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.24.0
+
+- **方案 1 — 增产剂品质抬高喷涂上限**（新增 `QualityData.SprayerTank.cs`、`Patches/P6_SprayerCatalyst.cs`）：
+  - 喷涂机记录罐内增产剂的平均品质并随 `.dspcore` 侧车持久化（`sprayerTanks`）；高品增产剂可抬高喷涂上限（Mk.I `1→4`、Mk.II `2→6`、Mk.III `4→9`），叠加 10 点喷涂机额外 +1 后最高可达 10 点。
+  - `incAbility` 仅在喷涂计算期间临时生效，在 `Finalizer` 中还原为原版 `1/2/4`，不会污染 `.dsv`。
+- **方案 2 — 喷涂机 25% 原料拆解返料**（重构 `QualityData.Recycler.cs`、`Patches/P7_Recycler.cs`）：
+  - 非增产剂可合成物品从喷涂机上方催化剂带（`incBeltId`）送入，按主配方 25% 拆解返还等品质原料（不额外 +1 品质，液体等同普通物品），从下方货物带（`cargoBeltId`）吐出。
+  - 新增持久化输出队列 `q` 与满带背压机制；纯原矿与 0 点物品安全跳过。
+- **采集系原矿附点上限抬至 7 点**（`QualityMath.MinerRollsOf`）：
+  - 公式调整为 `floor(品质/2) + (≥8 ? 1 : 0) + (≥10 ? 1 : 0)`，上限 7（`0–1→0, 2–3→1, 4–5→2, 6–7→3, 8–9→5, 10→7`），覆盖采矿机、大型采矿机、抽水机、原油萃取站与轨道采集器。
+- **全建筑职阶差异化品质词条**（新增 `Patches/P9_ClassBonuses.cs`，更新 `QualityMath.ExtraBonuses.cs`、`P3_Speed.cs`、`P5_PowerGen.cs`、`P5_TurretFireRate.cs`、`P0_OrbitalCollector.cs`）：
+  - 矿机/大矿机/油井：速度 + 矿脉损耗降低（10 点 -50%）。
+  - 轨道采集器：采集速度 + 0..7 产物附点。
+  - 物流塔：充电 + 航速（2.00×）+ 曲速/运力（半曲线 1.50×）。
+  - 防御塔（6 类）：射速（2.00×）+ 伤害（半曲线 1.50×，`Finalizer` 还原）。
+  - 发电机：出力 + 燃料热效率（2.00×）+ 射线接收站暖机加速与透镜省耗（10 点 50%）。
+  - 能量枢纽：充/放电功率（2.00×）。
+  - 战场分析基站：工作/维修速度（2.00×）+ 建造/拾取范围（半曲线 1.50×）。
+- **四处盲区修复**：
+  - 补全研究站矩阵合成模式（新增 `Patches/P0_LabAssemble.cs`，更新 `P0_Env.cs`、`P0_PickFrom.cs`、`P5_SorterFilter.cs`、`QualityEnv.cs`）。
+  - 修复行星护盾平均品质分母遗漏 0 点护盾发生器的 bug（`P9_RemainingBonuses.cs`）。
+  - 更新 7 类已有窗口品质条并新增弹射器、发射井、能量枢纽、战场分析基站 4 类窗口品质条（`P9_WindowQualityBadges.cs`）。
+  - 补全轨道采集器采集速度加成（`P0_OrbitalCollector.cs`）。
+- **临时兼容层（待回滚）**：
+  - 新增 `DspCoreCompat.cs` 双 ABI 兼容层：因 DSPCore 开发者尚未将最新 `0.3.0`（`ModContext.Save.Register`）上传至 R2，临时兼容 R2 现行版 `DSPModding-DSPCore-0.3.0`（`AssemblyVersion 0.0.0.0`，`ModExtensions.Save`）。待 R2 更新 DSPCore 后将移除该兼容层。
+- **测试与文档**：离线测试增至 **101 checks**（新增 `Checks.V0240.cs`）；版本号升至 **0.24.0**；重写 R2 `manifest.template.json` 与 `README.md`；保持 20 项玩家配置键不变。
+
 ## 0.23.0
 
 - **升级到 DSPCore 0.3.0**（前置依赖改为 `DSPModding-DSPCore-0.3.0`，编译引用 `refs\DSPCore.dll` 更新为官方 0.3.0，SHA256 `6C438A30…CF906E`）：
@@ -44,7 +71,7 @@
 ## 0.19.2
 
 - **品质筛选设置随「复制/粘贴」与蓝图一起走**：四向分流器的每口规则、分拣器的品质阈值，现在在 Shift 复制、Ctrl+C / Ctrl+V 与蓝图复制粘贴时都会各自保留（此前只有建筑本身的品质点数会跟随，筛选规则永远回到默认）。新增补丁 `Patches\P6_FilterCopy.cs`（11 个 Harmony 挂点）：建筑设置走 `BuildingParameters.CopyFromFactoryObject` / `PasteToFactoryObject` 与 `PlanetFactory.CopyBuildingSetting` / `PasteBuildingSetting`；蓝图走**两段式**通道——`BuildTool_BlueprintPaste.CreatePrebuilds()` prefix 先从 `BlueprintBuilding.parameters` 解出筛选块（日志 `bp-stage queued=N buildings=M`），再在 `PlanetFactory.AddPrebuildDataWithComponents` postfix 按 protoId 绑到 prebuildId（`bp-stage prebuild id=.. proto=.. kind=.. min=..`），最后由 `AddEntityDataWithComponents` postfix 写到落地实体；筛选块本身由 `BuildingParameters.ToParamsArray` / `FromParamsArray` / `GenerateBlueprintData` 三处挂点写成 `parameters` 尾部的魔数块（magic `0x51465042` 即 `QFPB`、version 1、kind 1=四向分流器 / 2=分拣器、protoId、rule0..3、min），随 `.bp` 文件持久化。
-- 修复**分拣器从储物仓抓货会丢品质点数**：真根因是储物仓分支把「实体 id」当成 `storagePool` 的下标用了（原版要先 `entityPool[entityId].storageId` 映射再取 `storagePool[storageId]`），命中空组件导致读到 `grids=0`、按 0 点放行。同时删掉 `lastEmptyItem` 缓存门控（阈值或物品过滤一改立即生效，「只设品质阈值、不选物品」也能生效），并补 `NotifyStorageChange()` 让仓库界面立刻刷新（此前取走货后界面残留旧货、要重开才消失）。
+- 修复**分拣器从储物仓抓货会丢品质点数**：真根因是储物仓分支把「实体 id」当成 `storagePool` 的下标用了（原版要先 `entityPool[entityId].storageId` 映射再取 `storagePool[storageId]`），命中空组件导致读到 `grids=0`、按 0 点放行。同时删掉 `lastEmptyItem` 缓存门控（阈值或物品过滤一改立即生效，「只设品质阈值、不选物品」也能生效）、补 `NotifyStorageChange()` 让仓库界面立刻刷新（此前取走货后界面残留旧货、要重开才消失）。
 - **关闭「储物舱随品质扩容」**：`QualityConfig.StorageQualityGridsValue` 改为 `false`，行为等同删除该功能（代码与旧存档兼容逻辑保留），修掉打开仓库界面时的 `System.IndexOutOfRangeException at UIStorageGrid._OnUpdate()` 崩溃；启动日志改为 `[QSystem][storage] NOT ARMED (storageQualityGrids=false; vanilla containers)`，旧存档尾部残留的 overflow 数据读档时静默忽略（只 WarnOnce），不再写回。
 - 新增 DEV 诊断探针（仅 `DSPQS_DEV=1` 输出，正常游戏静默）：`storage-pick`、`pick-return`、`inserter-hold`、`stack-insert2`、`cargo-insert`、`insert-into`、`bp-stage`、`blueprint block written (save)` / `blueprint block read` 等，用于定位取货点数与蓝图块读写。
 - 离线测试 94 → **88 checks**（撤回 v0.19.1「喷涂次数按品质分级」那组 6 条 checks）。
@@ -58,7 +85,7 @@
 - 制造台每批原料点数由原版**整除截断改为四舍五入**（`QualityMath.BatchInputLevel`）：用户报的「10 点制造台喂 6 点原料却出 7 点产物」是 5 件共 29 点、`int(29/5)=5` 再 +2 得 7；改成 half-up 后 `31/5=6`，产物 8 点。取各输入槽最小值的规则不变。
 - **增产剂可用次数按每件品质点数分级**（原来恒为 1）：0–2 点 → 1 次、3–4 → 2、5–6 → 4、7–8 → 5、9 → 7、10 → 10。`ItemProto.HpMax` 仍固定为 1（罐内单位 = 次数），由新的 `P6_SprayUses` 在插入的四个路径上「插前快照 + 插后补差」把每件净增补到表值；Mk.I/II/III 每次喷涂加的点数（`ItemProto.Ability` = 1/2/4）**不变**，此版只动「可用次数」。
 - 修复**取回喷涂剂会凭空复制**：取回改由 prefix 接管，按每台喷涂机的账本 `"sprayuses":[{"e","i","u"}]` 反推件数，取回件数夹到 **≤ 投入件数**；旧档没有账本时按 `uses/10` 保守回退。清空喷涂机（`ClearItems_Spraycoater`）同时清账本。
-- 分拣器品质阈值过滤**覆盖范围补齐**：0.18.0 只拦传送带取货，储物仓 / 机器产物口 / 弹射器 / 发射井里的低品质货仍会被抓走。现在传送带拦 `CargoPath.TryPickItem` 的两个带 filter 重载，其余来源由 `PlanetFactory.PickFrom` 的 `Priority.High` prefix 覆盖（storage / assembler / ejector / silo），机器产物口只做「下一件点数不够就拦」、不消耗产物池点数；物流塔 / 研究站 / 电站明确跳过并在 `bySource=` 里可见。与 `P0_PickFrom` 互斥（来源=assembler 时原样放行给它）。
+- 分拣器品质阈值过滤**覆盖范围补齐**：0.18.0 只拦传送带取货，储物仓 / 机器产物口 / 弹射器 / 发射井里的低品质货仍会被抓走。现在传送带拦 `CargoPath.TryPickItem` 的两个带 filter 重载，其余来源由 `PlanetFactory.PickFrom(uint,…)` prefix 覆盖（storage / assembler / ejector / silo），机器产物口只做「下一件点数不够就拦」、不消耗产物池点数；物流塔 / 研究站 / 电站明确跳过并在 `bySource=` 里可见。与 `P0_PickFrom` 互斥（来源=assembler 时原样放行给它）。
 - 无新增 cfg 键（仍 16 个）、存档 schema 向后兼容（行星节点仅新增可选 `inputs` / `sprayuses`）；离线测试 86 → 94 条。
 
 ## 0.19.0

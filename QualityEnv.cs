@@ -28,6 +28,10 @@ namespace DSPQualitySystem
         [ThreadStatic] private static int[] _registerKey;
         [ThreadStatic] private static int _registerPlanetId;
 
+        /// <summary>Thread-local identity cache for LabComponent[] -> planet resolution.</summary>
+        [ThreadStatic] private static object _labPoolKey;
+        [ThreadStatic] private static int _labPoolPlanetId;
+
         private static readonly ConcurrentDictionary<string, byte> _warned =
             new ConcurrentDictionary<string, byte>();
 
@@ -187,6 +191,49 @@ namespace DSPQualitySystem
         }
 
         /// <summary>
+        /// Resolve the planet of a LabComponent.UpdateOutputToNext(LabComponent[]) call from the
+        /// labPool array identity.
+        /// </summary>
+        public static int EnterFromLabPool(LabComponent[] labPool)
+        {
+            if (labPool != null && ReferenceEquals(_labPoolKey, labPool) && _labPoolPlanetId > 0)
+            {
+                Enter(_labPoolPlanetId);
+                return _labPoolPlanetId;
+            }
+
+            try
+            {
+                GameData data = GameMain.data;
+                if (data != null && data.factories != null && labPool != null)
+                {
+                    for (int i = 0; i < data.factories.Length; i++)
+                    {
+                        PlanetFactory factory = data.factories[i];
+                        if (factory == null || factory.planet == null || factory.factorySystem == null)
+                        {
+                            continue;
+                        }
+                        if (!ReferenceEquals(factory.factorySystem.labPool, labPool))
+                        {
+                            continue;
+                        }
+                        int planetId = factory.planet.id;
+                        _labPoolKey = labPool;
+                        _labPoolPlanetId = planetId;
+                        Enter(planetId);
+                        return planetId;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            return CurrentPlanetId;
+        }
+
+        /// <summary>
         /// v0.22.0 (Q-C1): called from the Prefix of every parallel scatter entry. Clears the thread's
         /// scope so a previous scatter batch can never leak its planet into a component hook that
         /// failed to enter; the component hooks re-enter with their own arguments.
@@ -212,6 +259,8 @@ namespace DSPQualitySystem
             _lastPlanetId = -1;
             _registerKey = null;
             _registerPlanetId = -1;
+            _labPoolKey = null;
+            _labPoolPlanetId = -1;
             _warned.Clear();
         }
 

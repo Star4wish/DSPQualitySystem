@@ -2,7 +2,7 @@
   "name": "DSPQualitySystem",
   "version_number": "{{VERSION}}",
   "website_url": "https://github.com/Star4wish/DSPQualitySystem",
-  "description": "基于 DSPCore 0.3.0 的 DSP 品质系统：把增产剂点数变成 0-10 级品质经济，含八类品质加成、矿机确定性升级、分流器/分拣器品质过滤、物品角标与满品光环；16 项开关可在模组设置或 cfg 调整，品质数据保存在 DSPCore 的 .dspcore 侧车中。",
+  "description": "基于 DSPCore 0.3.0 的 0-10 级品质经济 MOD：高品增产剂抬高喷涂上限，喷涂机 25% 拆解返料，采集附点上限抬至 7，全职阶建筑差异化品质词条，含分流/分拣品质过滤、角标光环与 20 项配置；数据存入 .dspcore 侧车，临时兼容 R2 现行 DSPCore 0.3.0。",
   "dependencies": [
     "xiaoye97-BepInEx-5.4.17",
     "DSPModding-DSPCore-0.3.0"

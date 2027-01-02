@@ -100,12 +100,13 @@ namespace DSPQualitySystem.OfflineTests
 
         private static void CheckMinerMultiRoll()
         {
-            // User spec 2026-10-25: rolls = floor(points / 2); every success adds one point.
+            // Rebalanced miner rule: floor(points / 2) + (points >= 8 ? 1 : 0) + (points >= 10 ? 1 : 0), cap 7.
+            int[] expectedRolls = { 0, 0, 1, 1, 2, 2, 3, 3, 5, 5, 7 };
             for (int inc = 0; inc <= MaxLevel; inc++)
             {
-                int expected = inc / 2;
-                Assert(QualityMath.MinerRollsOf(inc) == expected, "rolls must be floor(level/2) at inc=" + inc);
-                Assert(QualityMath.MinerMaxInc(inc) == expected, "cap must be floor(level/2) at inc=" + inc);
+                int expected = expectedRolls[inc];
+                Assert(QualityMath.MinerRollsOf(inc) == expected, "rolls mismatch at inc=" + inc);
+                Assert(QualityMath.MinerMaxInc(inc) == expected, "cap mismatch at inc=" + inc);
             }
             Assert(QualityMath.MinerRollsOf(-3) == 0, "negative points must give 0 rolls");
 

@@ -42,6 +42,46 @@ namespace DSPQualitySystem.Patches
         }
     }
 
+    [HarmonyPatch]
+    internal static class FactorySystem_LabTick_Scope
+    {
+        private static readonly string[] Names =
+        {
+            "GameTickLabProduceMode", "GameTickLabResearchMode", "GameTickLabOutputToNext"
+        };
+
+        private static IEnumerable<MethodBase> TargetMethods()
+        {
+            var args = new[] { typeof(long), typeof(bool) };
+            for (int i = 0; i < Names.Length; i++)
+            {
+                MethodInfo method = typeof(FactorySystem).GetMethod(Names[i],
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, args, null);
+                if (method != null)
+                {
+                    yield return method;
+                }
+            }
+        }
+
+        private static void Prefix(FactorySystem __instance)
+        {
+            try
+            {
+                QualityEnv.Enter(__instance);
+            }
+            catch (Exception e)
+            {
+                QualityEnv.WarnOnce("env.lab", e);
+            }
+        }
+
+        private static void Finalizer()
+        {
+            QualityEnv.Exit();
+        }
+    }
+
     [HarmonyPatch(typeof(PowerSystem), "GameTick", new[]
     {
         typeof(long), typeof(bool), typeof(bool), typeof(int)
@@ -99,16 +139,20 @@ namespace DSPQualitySystem.Patches
         {
             "_assembler_parallel", "_spraycoater_parallel", "_fractionator_parallel",
             "_miner_parallel", "_splitter_parallel", "_monitor_parallel", "_piler_parallel",
-            "_ejector_parallel", "_silo_parallel", "_inserter_parallel"
+            "_ejector_parallel", "_silo_parallel", "_inserter_parallel",
+            "FactorySystemLabProduceMode_Parallel", "FactorySystemLabOutputToNext_Parallel"
         };
 
         private static IEnumerable<MethodBase> TargetMethods()
         {
-            var args = new[] { typeof(int), typeof(int), typeof(int), typeof(int) };
+            var args4 = new[] { typeof(int), typeof(int), typeof(int), typeof(int) };
+            var args2 = new[] { typeof(int), typeof(int) };
             for (int i = 0; i < Names.Length; i++)
             {
                 MethodInfo method = typeof(GameLogic).GetMethod(Names[i],
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, args, null);
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, args4, null)
+                    ?? typeof(GameLogic).GetMethod(Names[i],
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, args2, null);
                 if (method != null)
                 {
                     yield return method;

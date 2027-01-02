@@ -3,76 +3,28 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using HarmonyLib;
 
 namespace DSPQualitySystem.Patches
 {
     /// <summary>
-    /// v0.19.0 (task-2 B, design A): quality recycler implemented as the <b>inverse catalyst feed</b>
-    /// of the vanilla spray coater (item 2313).
-    /// <para>
-    /// Design A (agreed with the lead after field test v1 produced no output):
-    /// <list type="number">
-    /// <item>The recycler destroys scrap cargo that carries quality points and feeds it through the
-    /// coater's <b>spray-catalyst input port</b> (<c>incBeltId</c>), i.e. the same belt the vanilla
-    /// body sucks 1141/1142/1143 from.</item>
-    /// <item>Every 4 harvested points add one <b>spray use</b> to the tank (<c>incCount</c>). Nothing
-    /// is ever put back on a belt, so the old "dropped Mk.III bottles have to survive the vanilla
-    /// catalyst picker" problem disappears.</item>
-    /// <item>The coater keeps spraying normally: the tank it fills is the same tank vanilla sprays
-    /// items with, so a recycler is just a coater fed with scrap instead of catalysts.</item>
-    /// </list>
-    /// </para>
-    /// <para>
-    /// Why a <b>postfix</b> and not a prefix takeover: the vanilla body has to keep running, otherwise
-    /// the tank it accumulates would never spray and the machine would stop consuming anything. A
-    /// postfix is safe here because we never place 1143 on the belt any more, so the vanilla catalyst
-    /// picker (<c>path.TryPickItem(index-2, 5, incItemId, ...)</c>) can never eat our output.
-    /// </para>
-    /// <para>
-    /// Vanilla anchor (verified with il.exe against the installed Assembly-CSharp.dll,
-    /// <c>SpraycoaterComponent.InternalUpdate(CargoTraffic, AnimData[], int[])</c>):
-    /// <code>
-    /// 0x000E  if (incBeltId &lt;= 0) goto spray_branch        ; catalyst feed only when a belt is wired
-    /// 0x001A  if (incCount + extraIncCount &gt;= incCapacity) goto end
-    /// 0x0032  belt = beltPool[incBeltId]; path = GetCargoPath(belt.segPathId)
-    /// 0x0189  path.TryPickItem(belt.segIndex + belt.segPivotOffset - 2, 5, incItemId, out stack, out inc)
-    /// </code>
-    /// <c>CargoTraffic.SpraycoaterGameTick</c> calls <c>InternalUpdate</c> for every coater on the
-    /// planet on every tick (<c>spraycoaterPool[i].id == i</c>), so the postfix runs even when the
-    /// machine is idle.
-    /// </para>
-    /// <para>
-    /// The probe line is deliberately wide: field test v1 failed without leaving a single log line, so
-    /// every state change of a coater (belt wired/unwired, brand, empty tank) and every 200th call
-    /// prints <c>[QSystem][recycler][probe] ...</c> with the actual cargo seen at the feed slot.
-    /// </para>
+    /// Scheme 2: 25% material disassembly recycler reusing the vanilla spray coater (item 2313).
+    /// Non-catalyst, non-raw-resource craftable items arriving on the upper catalyst input belt
+    /// (<c>incBeltId</c>) are disassembled into 25% of their main recipe ingredients (exact same
+    /// per-item quality, NO +1) and emitted onto the lower belt (<c>cargoBeltId</c>) with full
+    /// backpressure and save-persisted output queues.
     /// </summary>
     internal static class P7_Recycler
     {
         internal const string Tag = "[QSystem][recycler]";
 
-        /// <summary>Vanilla Mk.III spray item; the tank brand we create when the tank is empty.</summary>
-        internal const int SprayItemMk3 = 1143;
-
-        /// <summary>Catalyst items the vanilla body understands. They are never harvested: they are
-        /// the sprayer's own fuel, and 1143 is also what we accumulate as spray uses.</summary>
         private static readonly int[] CatalystItems = { 1141, 1142, 1143 };
-
-        /// <summary>Vanilla scans five belt slots forward from the feed slot.</summary>
         private const int ScanWindow = 5;
-
-        /// <summary>Vanilla takes catalysts two slots in front of the belt pin.</summary>
         private const int BeltReadOffset = 2;
-
-        /// <summary>Ticks between orphan-account sweeps (matches the mod's other prune cadence).</summary>
         private const int PruneEvery = 1200;
 
-        /// <summary>Hard ceiling for unspent points per recycler (600 spray uses worth). A guard
-        /// against a full tank silently eating the player's items forever.</summary>
-        internal const int MaxAccountPoints = 600 * 4;
-
-        // ---- tunables (wired from QualityConfig by Plugin.cs; safe defaults here) ----
+        // ---- tunables (safe defaults; kept for any external callers) ----
         internal static bool RecyclerEnabledValue = true;
         internal static int MinPerItemValue = QualityRecyclerMath.DefaultMinPerItem;
         internal static int PointsPerSprayValue = QualityRecyclerMath.PointsPerSpray;
@@ -81,31 +33,54 @@ namespace DSPQualitySystem.Patches
         private static string _reason = "not attempted";
         private static MethodInfo _target;
 
-        private static long _harvested;
-        private static long _items;
-        private static long _pointsIn;
-        private static long _spraysOut;
-        private static long _lowSkipped;
-        private static long _tankFull;
-        private static long _probes;
+        private static long _disassembled;
+        private static long _itemsIn;
+        private static long _itemsOut;
+        private static long _blocked;
         private static long _pruned;
-
         private static int _logged;
         private static int _tickCounter;
 
-        // Diagnostics only, but the probe runs on the parallel sprayer ticks: plain dictionaries
-        // would throw "concurrent update corrupted its state" (observed live on 2026-11-22).
-        private static readonly ConcurrentDictionary<int, int> ProbeCalls =
-            new ConcurrentDictionary<int, int>();
-        private static readonly ConcurrentDictionary<int, int> ProbeSignature =
-            new ConcurrentDictionary<int, int>();
+        // Cache itemId -> valid disassembly RecipeProto (null stored for non-disassemblable items).
+        private static readonly ConcurrentDictionary<int, RecipeProto> RecipeCache =
+            new ConcurrentDictionary<int, RecipeProto>();
 
-        internal static bool Armed
+        [ThreadStatic] private static Random _rng;
+
+        private static Random Rng
         {
-            get { return _armed; }
+            get
+            {
+                if (_rng == null)
+                {
+                    _rng = new Random(unchecked(Environment.TickCount * 37 + Thread.CurrentThread.ManagedThreadId));
+                }
+                return _rng;
+            }
         }
 
-        /// <summary>Patch entry point, called by Plugin.cs.</summary>
+        private static bool RollUnitProb(double prob)
+        {
+            if (prob <= 0.0) return false;
+            if (prob >= 1.0) return true;
+            return Rng.NextDouble() < prob;
+        }
+
+        internal static bool Armed { get { return _armed; } }
+
+        internal static void ResetState()
+        {
+            _disassembled = 0;
+            _itemsIn = 0;
+            _itemsOut = 0;
+            _blocked = 0;
+            _pruned = 0;
+            _logged = 0;
+            _tickCounter = 0;
+            RecipeCache.Clear();
+            _rng = null;
+        }
+
         internal static void Apply(Harmony harmony)
         {
             _armed = false;
@@ -123,13 +98,14 @@ namespace DSPQualitySystem.Patches
                 if (target == null)
                 {
                     _reason = "SpraycoaterComponent.InternalUpdate not found";
-                    P5Common.WarnOnce("recycler.apply", "SpraycoaterComponent.InternalUpdate not found");
+                    P5Common.WarnOnce("recycler.apply", _reason);
                     return;
                 }
 
                 bool instanceIsValueType = typeof(SpraycoaterComponent).IsValueType;
                 string postfixName = instanceIsValueType ? "InternalUpdatePostfixValue" : "InternalUpdatePostfixRef";
-                MethodInfo postfix = typeof(P7_Recycler).GetMethod(postfixName, BindingFlags.Static | BindingFlags.NonPublic);
+                MethodInfo postfix = typeof(P7_Recycler).GetMethod(postfixName,
+                    BindingFlags.Static | BindingFlags.NonPublic);
                 if (postfix == null)
                 {
                     _reason = postfixName + " not found";
@@ -154,22 +130,14 @@ namespace DSPQualitySystem.Patches
         {
             try
             {
-                MethodInfo[] methods = typeof(SpraycoaterComponent).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                MethodInfo[] methods = typeof(SpraycoaterComponent).GetMethods(
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
                 for (int i = 0; i < methods.Length; i++)
                 {
                     MethodInfo candidate = methods[i];
-                    if (candidate.Name != "InternalUpdate")
-                    {
-                        continue;
-                    }
-
+                    if (candidate.Name != "InternalUpdate") continue;
                     ParameterInfo[] args = candidate.GetParameters();
-                    if (args.Length != 3)
-                    {
-                        continue;
-                    }
-
-                    if (args[0].ParameterType == typeof(CargoTraffic))
+                    if (args.Length == 3 && args[0].ParameterType == typeof(CargoTraffic))
                     {
                         return candidate;
                     }
@@ -179,11 +147,8 @@ namespace DSPQualitySystem.Patches
             {
                 P5Common.WarnOnce("recycler.resolve", ex.ToString());
             }
-
             return null;
         }
-
-        // ---- Harmony entry points -------------------------------------------------------------
 
         private static void InternalUpdatePostfixValue(ref SpraycoaterComponent __instance, CargoTraffic __0)
         {
@@ -208,78 +173,77 @@ namespace DSPQualitySystem.Patches
             {
                 P5Common.WarnOnce("recycler.tick", ex.ToString());
             }
-
             __instance = copy;
         }
 
-        /// <summary>Recycler tick. Runs after the vanilla body has finished.</summary>
         private static void After(ref SpraycoaterComponent comp, CargoTraffic traffic)
         {
             if (!_armed || !RecyclerEnabledValue || traffic == null)
             {
                 return;
             }
-
             if (comp.id <= 0 || comp.entityId <= 0)
             {
                 return;
             }
-
             int planetId = ResolvePlanetId(traffic);
             if (planetId < 0)
             {
                 return;
             }
 
-            // v0.22.0 (Q-H3): planetId is a local now; the old static _currentPlanetId was shared
-            // by every sprayer worker thread and leaked the last planet into the probes.
-
-            // Orphan-account sweep (self-throttled by _tickCounter).
             Prune(traffic, planetId);
-
-            // Harmony may hand us a struct copy depending on the runtime; always rebase on the pool
-            // entry so the vanilla writes are not lost when we write the component back.
             Refresh(traffic, ref comp);
 
+            if (comp.cargoBeltId <= 0 || traffic.beltPool == null || comp.cargoBeltId >= traffic.beltPool.Length)
+            {
+                return;
+            }
+
+            if (!IsPowered(traffic, comp.pcId))
+            {
+                return;
+            }
+
             int compId = comp.entityId;
-            int room = QualityRecyclerMath.FreeRoom(comp.incCapacity, comp.incCount, comp.extraIncCount);
 
-            if (comp.incBeltId <= 0)
+            // Step A: flush any pending disassembled ingredients onto cargoBeltId.
+            if (QualityData.HasRecyclerOutput(planetId, compId))
             {
-                Probe(planetId, ref comp, compId, room, "idle", "noIncBelt", default(Cargo), false, -1);
+                TryFlushOutput(planetId, compId, traffic, comp.cargoBeltId);
+                if (QualityData.HasRecyclerOutput(planetId, compId))
+                {
+                    _blocked++;
+                    return;
+                }
+            }
+
+            // Step B: consume next craftable non-catalyst item from incBeltId.
+            if (comp.incBeltId <= 0 || comp.incBeltId >= traffic.beltPool.Length)
+            {
+                return;
+            }
+            BeltComponent inBelt = traffic.beltPool[comp.incBeltId];
+            if (inBelt.id != comp.incBeltId)
+            {
                 return;
             }
 
-            if (traffic.beltPool == null || comp.incBeltId >= traffic.beltPool.Length)
-            {
-                Probe(planetId, ref comp, compId, room, "idle", "badBelt", default(Cargo), false, -1);
-                return;
-            }
-
-            var belt = traffic.beltPool[comp.incBeltId];
-            if (belt.id != comp.incBeltId)
-            {
-                Probe(planetId, ref comp, compId, room, "idle", "noBelt", default(Cargo), false, -1);
-                return;
-            }
-
-            CargoPath path = null;
+            CargoPath inPath = null;
             try
             {
-                path = traffic.GetCargoPath(belt.segPathId);
+                inPath = traffic.GetCargoPath(inBelt.segPathId);
             }
             catch (Exception ex)
             {
-                P5Common.WarnOnce("recycler.path", ex.ToString());
+                P5Common.WarnOnce("recycler.inpath", ex.ToString());
             }
-
-            if (path == null)
+            if (inPath == null || inPath.buffer == null)
             {
-                Probe(planetId, ref comp, compId, room, "idle", "noPath", default(Cargo), false, -1);
                 return;
             }
 
-            int inputIndex = belt.segIndex + belt.segPivotOffset - BeltReadOffset;
+            int inputIndex = inBelt.segIndex + inBelt.segPivotOffset - BeltReadOffset;
             if (inputIndex < 0)
             {
                 inputIndex = 0;
@@ -291,102 +255,47 @@ namespace DSPQualitySystem.Patches
             bool hasCargo = false;
             try
             {
-                byte[] buffer = path.buffer;
-                if (buffer != null && inputIndex < buffer.Length)
+                if (inputIndex < inPath.buffer.Length)
                 {
-                    hasCargo = path.GetCargoAtIndex(inputIndex, out cargo, out cargoId, out offset);
+                    hasCargo = inPath.GetCargoAtIndex(inputIndex, out cargo, out cargoId, out offset);
                 }
             }
             catch (Exception ex)
             {
                 P5Common.WarnOnce("recycler.read", ex.ToString());
             }
-
-            if (!hasCargo)
+            if (!hasCargo || cargo.item <= 0 || cargo.stack <= 0)
             {
-                Probe(planetId, ref comp, compId, room, "idle", "noCargo", default(Cargo), false, inputIndex);
+                return;
+            }
+            if (IsCatalyst(cargo.item) || IsRawResource(cargo.item))
+            {
                 return;
             }
 
-            if (cargo.item <= 0 || cargo.stack <= 0)
+            RecipeProto recipe;
+            if (!TryGetDisassembleRecipe(cargo.item, out recipe) || recipe == null)
             {
-                Probe(planetId, ref comp, compId, room, "idle", "emptyCargo", cargo, true, inputIndex);
                 return;
             }
 
-            if (IsCatalyst(cargo.item))
-            {
-                Probe(planetId, ref comp, compId, room, "sprayer", "catalyst", cargo, true, inputIndex);
-                return;
-            }
-
-            // v0.22.0 (§3.3a): close the "10-point miner + recycler = free Mk.III" loop. Raw
-            // resources (EItemType.Resource: every ore, coal, stone, oil, water...) are never
-            // harvested, no matter how many quality points they carry. Only processed items can
-            // be recycled, so free mined quality points cannot be turned into spray uses.
-            if (IsRawResource(cargo.item))
-            {
-                P5Common.Effective(ref _lowSkipped, "recycler", " raw-resource item=" + cargo.item
-                    + " inc=" + cargo.inc + " stack=" + cargo.stack);
-                Probe(planetId, ref comp, compId, room, "sprayer", "rawResource", cargo, true, inputIndex);
-                return;
-            }
-
-            int cargoPoints = QualityRecyclerMath.PointsFromCargoInc(cargo.inc);
-            if (cargoPoints <= 0)
-            {
-                Probe(planetId, ref comp, compId, room, "sprayer", "noPoints", cargo, true, inputIndex);
-                return;
-            }
-
-            int minPerItem = MinPerItemValue;
-            if (!QualityRecyclerMath.ShouldHarvest(cargoPoints, cargo.stack, minPerItem))
-            {
-                P5Common.Effective(ref _lowSkipped, "recycler", " low-points item=" + cargo.item + " inc=" + cargoPoints + " stack=" + cargo.stack + " min=" + minPerItem);
-                Probe(planetId, ref comp, compId, room, "sprayer", "lowPoints", cargo, true, inputIndex);
-                return;
-            }
-
-            if (room <= 0)
-            {
-                P5Common.Effective(ref _tankFull, "recycler", " tank-full eid=" + compId + " tank=" + comp.incCount + "/" + comp.incCapacity);
-                Probe(planetId, ref comp, compId, room, "sprayer", "tankFull", cargo, true, inputIndex);
-                return;
-            }
-
-            RecyclerState state = QualityData.GetRecyclerState(planetId, compId);
-            if (state.Points >= MaxAccountPoints)
-            {
-                Probe(planetId, ref comp, compId, room, "sprayer", "accountFull", cargo, true, inputIndex);
-                return;
-            }
-
-            // Destroy one cargo (the vanilla picker removes the whole cargo group and reports its
-            // accumulated points through the out inc byte).
             byte pickedStack;
             byte pickedInc;
             int picked;
             try
             {
-                // v0.22.0 (Q-H3): the cargo was inspected without a lock; another belt consumer
-                // (inserter, sprayer, another recycler) can replace it before TryPickItem runs.
-                // Re-inspect and pick inside the path lock so we only destroy what we evaluated.
-                // TryPickItem takes the same lock (re-entrant) and the buffer never moves while it
-                // is held.
-                lock (path.buffer)
+                lock (inPath.buffer)
                 {
                     Cargo confirm;
                     int confirmId;
                     int confirmOffset;
-                    if (!path.GetCargoAtIndex(inputIndex, out confirm, out confirmId, out confirmOffset)
+                    if (!inPath.GetCargoAtIndex(inputIndex, out confirm, out confirmId, out confirmOffset)
                         || confirm.item != cargo.item || confirm.stack != cargo.stack
                         || confirm.inc != cargo.inc)
                     {
-                        Probe(planetId, ref comp, compId, room, "sprayer", "changed", default(Cargo), false,
-                            inputIndex);
                         return;
                     }
-                    picked = path.TryPickItem(inputIndex, ScanWindow, cargo.item, out pickedStack, out pickedInc);
+                    picked = inPath.TryPickItem(inputIndex, ScanWindow, cargo.item, out pickedStack, out pickedInc);
                 }
             }
             catch (Exception ex)
@@ -395,22 +304,34 @@ namespace DSPQualitySystem.Patches
                 return;
             }
 
-            if (picked <= 0)
+            if (picked <= 0 || pickedStack <= 0)
             {
-                Probe(planetId, ref comp, compId, room, "sprayer", "pickFailed", cargo, true, inputIndex);
                 return;
             }
 
-            int gained = QualityRecyclerMath.PointsFromCargoInc(pickedInc);
-            if (gained <= 0)
+            // Exact same per-item quality, NO +1.
+            byte perItemQ = (byte)QualityMath.PerItemPoints(pickedInc, pickedStack);
+            int resultCount = recipe.ResultCounts[0];
+            int totalQueued = 0;
+            for (int i = 0; i < recipe.Items.Length; i++)
             {
-                // Should not happen (the cargo reported points), but never destroy for free.
-                gained = cargoPoints * (pickedStack > 0 ? pickedStack : 1) / (cargo.stack > 0 ? cargo.stack : 1);
+                int ingItem = recipe.Items[i];
+                int ingCount = recipe.ItemCounts[i];
+                if (ingItem <= 0 || ingCount <= 0)
+                {
+                    continue;
+                }
+                int yield = QualityRecyclerMath.RollDisassembleCount(ingCount, resultCount, pickedStack, RollUnitProb);
+                if (yield > 0)
+                {
+                    QualityData.EnqueueRecyclerOutput(planetId, compId, ingItem, yield, perItemQ);
+                    totalQueued += yield;
+                }
             }
 
-            int account = QualityData.AddRecyclerPoints(planetId, compId, gained);
-            // Make sure the planet has a PlanetQuality entry, otherwise the save writer may skip the
-            // planet node and our carried points would be lost on save (QualitySave loops planets).
+            _disassembled++;
+            _itemsIn += pickedStack;
+            _itemsOut += totalQueued;
             try
             {
                 QualityData.GetOrCreate(planetId);
@@ -418,84 +339,182 @@ namespace DSPQualitySystem.Patches
             catch (Exception)
             {
             }
-            P5Common.Effective(ref _harvested, "recycler",
-                " harvested eid=" + compId + " item=" + cargo.item + " stack=" + pickedStack + " points=+" + gained
-                + " account=" + account + " tank=" + comp.incCount + "/" + comp.incCapacity);
-            _items += pickedStack;
-            _pointsIn += gained;
 
-            int units = QualityRecyclerMath.SpraysThatFit(account, room);
-            if (units > 0)
+            // Emit the first returned stack immediately when the output belt has room.
+            if (totalQueued > 0)
             {
-                // v0.22.0 (Q-H3): spend first, then credit exactly what was actually spent. The old
-                // code credited `units` sprays and rewrote the account afterwards; a concurrent
-                // harvest could shrink the account in between, turning the difference into free
-                // spray uses. The redundant SetRecyclerPoints write is gone (the remainder is
-                // already left in the account by TakeRecyclerPoints).
-                int spend = units * PointsPerSprayValue;
-                int spent = QualityData.TakeRecyclerPoints(planetId, compId, spend);
-                units = PointsPerSprayValue > 0 ? spent / PointsPerSprayValue : 0;
-                if (units > 0)
-                {
-                    EnsureBrand(ref comp);
-                    comp.incCount += units;
-                    if (comp.incCapacity > 0 && comp.incCount > comp.incCapacity)
-                    {
-                        comp.incCount = comp.incCapacity;
-                    }
-
-                    // v0.22.0 (Q-H3): never touch extraIncCount here. It belongs to the vanilla
-                    // spray mechanics; zeroing it threw away points that were already in the tank.
-                    _spraysOut += units;
-                    int remainder = account - spent;
-                    if (remainder < 0)
-                    {
-                        remainder = 0;
-                    }
-
-                    string line = Tag + " recycled eid=" + compId + " item=" + cargo.item + " stack=" + pickedStack
-                        + " points=+" + gained + " sprays=+" + units + " tank=" + comp.incCount + "/" + comp.incCapacity
-                        + " carried=" + remainder;
-                    P5Common.Debug(ref _logged, line);
-                    Probe(planetId, ref comp, compId,
-                        QualityRecyclerMath.FreeRoom(comp.incCapacity, comp.incCount, comp.extraIncCount),
-                        "harvest", "recycled", cargo, true, inputIndex);
-                }
-                else
-                {
-                    Probe(planetId, ref comp, compId, room, "harvest", "queued", cargo, true, inputIndex);
-                }
-            }
-            else
-            {
-                Probe(planetId, ref comp, compId, room, "harvest", "queued", cargo, true, inputIndex);
+                TryFlushOutput(planetId, compId, traffic, comp.cargoBeltId);
             }
 
-            Persist(traffic, comp);
+            if (QualityConfig.DevMode)
+            {
+                P5Common.Debug(ref _logged, Tag + " disassembled eid=" + compId + " item=" + cargo.item
+                    + "x" + pickedStack + " q=" + perItemQ + " -> queued=" + totalQueued);
+            }
+        }
+
+        private static bool TryFlushOutput(int planetId, int compId, CargoTraffic traffic, int cargoBeltId)
+        {
+            RecyclerOutputItem entry;
+            if (!QualityData.PeekRecyclerOutput(planetId, compId, out entry))
+            {
+                return false;
+            }
+            if (entry.ItemId <= 0 || entry.Count <= 0)
+            {
+                QualityData.ConsumeRecyclerOutput(planetId, compId, entry.Count > 0 ? entry.Count : 1);
+                return false;
+            }
+            if (traffic.beltPool == null || cargoBeltId <= 0 || cargoBeltId >= traffic.beltPool.Length)
+            {
+                return false;
+            }
+            BeltComponent outBelt = traffic.beltPool[cargoBeltId];
+            if (outBelt.id != cargoBeltId)
+            {
+                return false;
+            }
+            CargoPath outPath = null;
+            try
+            {
+                outPath = traffic.GetCargoPath(outBelt.segPathId);
+            }
+            catch (Exception ex)
+            {
+                P5Common.WarnOnce("recycler.outpath", ex.ToString());
+            }
+            if (outPath == null || outPath.buffer == null)
+            {
+                return false;
+            }
+
+            int stack = entry.Count > 4 ? 4 : entry.Count;
+            byte outInc = (byte)QualityMath.ClampByte(stack * entry.Quality);
+            int outIdx = outBelt.segIndex + outBelt.segPivotOffset;
+            bool inserted = false;
+            try
+            {
+                if (outIdx >= 4)
+                {
+                    inserted = outPath.TryInsertItem(outIdx, entry.ItemId, (byte)stack, outInc);
+                }
+                if (!inserted && (outIdx < 4 || outBelt.segIndex <= 1))
+                {
+                    inserted = outPath.TryInsertItemAtHeadAndFillBlank(entry.ItemId, (byte)stack, outInc);
+                }
+            }
+            catch (Exception ex)
+            {
+                P5Common.WarnOnce("recycler.insert", ex.ToString());
+            }
+
+            if (inserted)
+            {
+                QualityData.ConsumeRecyclerOutput(planetId, compId, stack);
+                return true;
+            }
+            return false;
+        }
+
+        private static bool IsPowered(CargoTraffic traffic, int pcId)
+        {
+            try
+            {
+                PlanetFactory factory = traffic.factory;
+                if (factory == null || factory.powerSystem == null || factory.powerSystem.consumerPool == null
+                    || factory.powerSystem.netPool == null)
+                {
+                    return false;
+                }
+                PowerConsumerComponent[] consumers = factory.powerSystem.consumerPool;
+                if (pcId <= 0 || pcId >= consumers.Length)
+                {
+                    return false;
+                }
+                int netId = consumers[pcId].networkId;
+                PowerNetwork[] nets = factory.powerSystem.netPool;
+                if (netId <= 0 || netId >= nets.Length || nets[netId] == null)
+                {
+                    return false;
+                }
+                return (float)nets[netId].consumerRatio > 0.1f;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static bool TryGetDisassembleRecipe(int itemId, out RecipeProto recipe)
+        {
+            if (RecipeCache.TryGetValue(itemId, out recipe))
+            {
+                return recipe != null;
+            }
+
+            recipe = null;
+            try
+            {
+                if (LDB.items != null)
+                {
+                    ItemProto proto = LDB.items.Select(itemId);
+                    if (proto != null)
+                    {
+                        if (IsValidRecipe(itemId, proto.maincraft))
+                        {
+                            recipe = proto.maincraft;
+                        }
+                        else if (proto.recipes != null)
+                        {
+                            for (int i = 0; i < proto.recipes.Count; i++)
+                            {
+                                RecipeProto candidate = proto.recipes[i];
+                                if (IsValidRecipe(itemId, candidate))
+                                {
+                                    recipe = candidate;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                recipe = null;
+            }
+
+            RecipeCache[itemId] = recipe;
+            return recipe != null;
+        }
+
+        private static bool IsValidRecipe(int itemId, RecipeProto recipe)
+        {
+            if (recipe == null)
+            {
+                return false;
+            }
+            return QualityRecyclerMath.IsValidDisassembleRecipe(itemId,
+                recipe.Items, recipe.ItemCounts, recipe.Results, recipe.ResultCounts,
+                recipe.Type == ERecipeType.Fractionate);
         }
 
         private static int ResolvePlanetId(CargoTraffic traffic)
         {
             try
             {
-                if (traffic.factory != null)
+                if (traffic.factory != null && traffic.factory.planetId >= 0)
                 {
-                    int planetId = traffic.factory.planetId;
-                    if (planetId >= 0)
-                    {
-                        return planetId;
-                    }
+                    return traffic.factory.planetId;
                 }
             }
             catch (Exception)
             {
             }
-
             bool viaEnv;
             return P5Common.ResolvePlanetId(out viaEnv);
         }
 
-        /// <summary>Rebase the component on the pool entry (Harmony copy safety).</summary>
         private static void Refresh(CargoTraffic traffic, ref SpraycoaterComponent comp)
         {
             try
@@ -512,25 +531,6 @@ namespace DSPQualitySystem.Patches
             }
         }
 
-        /// <summary>Write the component back (Harmony copy safety). Harmless when it is already the
-        /// pool storage.</summary>
-        private static void Persist(CargoTraffic traffic, SpraycoaterComponent comp)
-        {
-            try
-            {
-                SpraycoaterComponent[] pool = traffic.spraycoaterPool;
-                int id = comp.id;
-                if (pool != null && id > 0 && id < pool.Length && pool[id].id == id)
-                {
-                    pool[id] = comp;
-                }
-            }
-            catch (Exception ex)
-            {
-                P5Common.WarnOnce("recycler.persist", ex.ToString());
-            }
-        }
-
         private static bool IsCatalyst(int itemId)
         {
             for (int i = 0; i < CatalystItems.Length; i++)
@@ -540,11 +540,9 @@ namespace DSPQualitySystem.Patches
                     return true;
                 }
             }
-
             return false;
         }
 
-        /// <summary>v0.22.0 (§3.3a): true for raw resources (ore, coal, stone, crude oil, water...).</summary>
         private static bool IsRawResource(int itemId)
         {
             try
@@ -562,60 +560,13 @@ namespace DSPQualitySystem.Patches
             }
         }
 
-        /// <summary>Give the tank the Mk.III brand when it is empty, so the spray branch can consume
-        /// the uses we accumulate (incCount is brand-agnostic, but incAbility / incSprayTimes are not).</summary>
-        private static void EnsureBrand(ref SpraycoaterComponent comp)
-        {
-            if (comp.incItemId == SprayItemMk3)
-            {
-                return;
-            }
-
-            // v0.22.0 (Q-H3): only an EMPTY tank may be re-branded. The old code turned a partly
-            // used Mk.I/II tank into Mk.III without changing its remaining uses, i.e. it upgraded
-            // the player's cheaper catalyst for free.
-            if (comp.incCount > 0 || comp.extraIncCount > 0)
-            {
-                return;
-            }
-
-            int ability = 3;
-            int sprayTimes = 1;
-            try
-            {
-                ItemProto proto = LDB.items.Select(SprayItemMk3);
-                if (proto != null)
-                {
-                    if (proto.Ability > 0)
-                    {
-                        ability = proto.Ability;
-                    }
-
-                    if (proto.HpMax > 0)
-                    {
-                        sprayTimes = proto.HpMax;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                P5Common.WarnOnce("recycler.proto", ex.ToString());
-            }
-
-            comp.incItemId = SprayItemMk3;
-            comp.incAbility = ability;
-            comp.incSprayTimes = sprayTimes;
-            comp.incUsed = false;
-        }
-
         private static void Prune(CargoTraffic traffic, int planetId)
         {
-            _tickCounter++;
-            if (_tickCounter % PruneEvery != 0)
+            int tick = Interlocked.Increment(ref _tickCounter);
+            if (tick % PruneEvery != 0)
             {
                 return;
             }
-
             try
             {
                 List<int> ids = QualityData.RecyclerEntityIds(planetId);
@@ -627,12 +578,6 @@ namespace DSPQualitySystem.Patches
                         QualityData.ClearRecyclerState(planetId, entityId);
                         _pruned++;
                     }
-                }
-
-                if (ProbeCalls.Count > 4096)
-                {
-                    ProbeCalls.Clear();
-                    ProbeSignature.Clear();
                 }
             }
             catch (Exception ex)
@@ -649,12 +594,10 @@ namespace DSPQualitySystem.Patches
                 {
                     return true;
                 }
-
                 if (entityId <= 0 || entityId >= traffic.factory.entityPool.Length)
                 {
                     return false;
                 }
-
                 return traffic.factory.entityPool[entityId].id == entityId;
             }
             catch (Exception)
@@ -663,165 +606,35 @@ namespace DSPQualitySystem.Patches
             }
         }
 
-        /// <summary>
-        /// One-line state dump, printed when the coater state changes (belt wired, brand change,
-        /// tank emptied) and every 200th call. Field test v1 gave no log at all, so this is the
-        /// cheapest way to see what the machine actually sees.
-        /// </summary>
-        private static void Probe(int planetId, ref SpraycoaterComponent comp, int compId, int room, string mode,
-            string reason, Cargo cargo, bool hasCargo, int inputIndex)
-        {
-            try
-            {
-                // v0.20.1: the probe is a development aid only; releases must not write per-machine
-                // diagnostic lines (and it also avoids the per-tick signature bookkeeping).
-                if (!QualityConfig.DevMode)
-                {
-                    return;
-                }
-                int calls;
-                ProbeCalls.TryGetValue(compId, out calls);
-                calls++;
-                ProbeCalls[compId] = calls;
-
-                int signature = unchecked(comp.incBeltId * 397 ^ comp.cargoBeltId * 31 ^ comp.incItemId * 7
-                    ^ (comp.incCount == 0 ? 1 : 0) ^ (comp.incCapacity == 0 ? 2 : 0));
-                int last;
-                bool changed = !ProbeSignature.TryGetValue(compId, out last) || last != signature;
-                if (changed)
-                {
-                    ProbeSignature[compId] = signature;
-                }
-
-                bool periodic = calls % P5Common.EffectiveLogEvery == 0;
-                if (!changed && !periodic)
-                {
-                    return;
-                }
-
-                var sb = new StringBuilder(192);
-                sb.Append(Tag).Append("[probe] eid=").Append(compId)
-                    .Append(" incBelt=").Append(comp.incBeltId)
-                    .Append(" cargoBelt=").Append(comp.cargoBeltId)
-                    .Append(" brand=").Append(comp.incItemId)
-                    .Append(" tank=").Append(comp.incCount).Append('/').Append(comp.incCapacity)
-                    .Append(" extra=").Append(comp.extraIncCount)
-                    .Append(" room=").Append(room)
-                    .Append(" inputIdx=").Append(inputIndex)
-                    .Append(" cargo{");
-                if (hasCargo)
-                {
-                    int perItem = cargo.stack > 0 ? cargo.inc / cargo.stack : 0;
-                    sb.Append("item=").Append(cargo.item)
-                        .Append(",stack=").Append(cargo.stack)
-                        .Append(",inc=").Append(cargo.inc)
-                        .Append(",per=").Append(perItem);
-                }
-                else
-                {
-                    sb.Append("none");
-                }
-
-                sb.Append("} mode=").Append(mode).Append(" reason=").Append(reason)
-                    .Append(" calls=").Append(calls)
-                    .Append(" account=").Append(planetId >= 0 ? QualityData.GetRecyclerState(planetId, compId).Points : 0);
-
-                _probes++;
-                if (changed)
-                {
-                    P5Common.Info(sb.ToString());
-                }
-                else
-                {
-                    P5Common.Debug(ref _logged, sb.ToString());
-                }
-            }
-            catch (Exception ex)
-            {
-                P5Common.WarnOnce("recycler.probe", ex.ToString());
-            }
-        }
-
-        /// <summary>Self check used by the startup audit / describe line.</summary>
         internal static string SelfCheck()
         {
             var missing = new List<string>();
             try
             {
-                if (ResolveTarget() == null)
-                {
-                    missing.Add("InternalUpdate");
-                }
-
-                if (!HasMethod(typeof(CargoPath), "TryPickItem"))
-                {
-                    missing.Add("TryPickItem");
-                }
-
-                if (!HasMethod(typeof(CargoPath), "GetCargoAtIndex"))
-                {
-                    missing.Add("GetCargoAtIndex");
-                }
-
-                if (!HasMethod(typeof(CargoTraffic), "GetCargoPath"))
-                {
-                    missing.Add("GetCargoPath");
-                }
-
-                if (AccessTools.Field(typeof(CargoTraffic), "spraycoaterPool") == null)
-                {
-                    missing.Add("spraycoaterPool");
-                }
+                if (ResolveTarget() == null) missing.Add("InternalUpdate");
+                if (!HasMethod(typeof(CargoPath), "TryPickItem")) missing.Add("TryPickItem");
+                if (!HasMethod(typeof(CargoPath), "TryInsertItem")) missing.Add("TryInsertItem");
+                if (!HasMethod(typeof(CargoPath), "TryInsertItemAtHeadAndFillBlank")) missing.Add("TryInsertItemAtHeadAndFillBlank");
+                if (!HasMethod(typeof(CargoPath), "GetCargoAtIndex")) missing.Add("GetCargoAtIndex");
+                if (!HasMethod(typeof(CargoTraffic), "GetCargoPath")) missing.Add("GetCargoPath");
+                if (AccessTools.Field(typeof(CargoTraffic), "spraycoaterPool") == null) missing.Add("spraycoaterPool");
             }
             catch (Exception ex)
             {
                 return "error " + ex.GetType().Name;
             }
-
             return missing.Count == 0 ? "ok" : "missing:" + string.Join(",", missing.ToArray());
         }
 
-        /// <summary>
-        /// Overload-tolerant method probe: AccessTools.Method(type, name) throws
-        /// AmbiguousMatchException as soon as a type has two overloads with that name
-        /// (TryPickItem / GetCargoAtIndex both do), which used to turn the armed line into
-        /// "selfCheck=error AmbiguousMatchException" even though the patch itself was fine.
-        /// </summary>
         private static bool HasMethod(Type type, string name)
         {
             MethodInfo[] methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic
                 | BindingFlags.Instance | BindingFlags.Static);
             for (int i = 0; i < methods.Length; i++)
             {
-                if (methods[i].Name == name)
-                {
-                    return true;
-                }
+                if (methods[i].Name == name) return true;
             }
             return false;
-        }
-
-        /// <summary>v0.22.0 (Q-C1 static reset): drop per-world counters and probe maps on load.</summary>
-        internal static void ResetState()
-        {
-            try
-            {
-                _harvested = 0;
-                _items = 0;
-                _pointsIn = 0;
-                _spraysOut = 0;
-                _lowSkipped = 0;
-                _tankFull = 0;
-                _probes = 0;
-                _pruned = 0;
-                _logged = 0;
-                _tickCounter = 0;
-                ProbeCalls.Clear();
-                ProbeSignature.Clear();
-            }
-            catch (Exception)
-            {
-            }
         }
 
         internal static string Describe()
@@ -830,13 +643,11 @@ namespace DSPQualitySystem.Patches
             int entries;
             int carried;
             QualityData.RecyclerStats(out planets, out entries, out carried);
-            return "recycler armed=" + _armed + " reason=" + _reason + " mode=inc-feed"
-                + " selfCheck=" + SelfCheck()
-                + " pointsPerSpray=" + PointsPerSprayValue + " minPerItem=" + MinPerItemValue
-                + " accounts=" + entries + "@" + planets + " carried=" + carried
-                + " harvested=" + _harvested + " items=" + _items + " pointsIn=" + _pointsIn
-                + " spraysOut=" + _spraysOut + " lowSkipped=" + _lowSkipped + " tankFull=" + _tankFull
-                + " pruned=" + _pruned + " probes=" + _probes;
+            return "recycler armed=" + _armed + " reason=" + _reason
+                + " mode=disassemble-25% selfCheck=" + SelfCheck()
+                + " disassembled=" + _disassembled + " in=" + _itemsIn + " out=" + _itemsOut
+                + " blocked=" + _blocked + " pruned=" + _pruned
+                + " accounts=" + entries + "@" + planets;
         }
     }
 }

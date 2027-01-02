@@ -65,13 +65,14 @@ namespace DSPQualitySystem.OfflineTests
         /// </summary>
         private static void CheckMinerCollectorRollBounds()
         {
+            int[] expectedRolls = { 0, 0, 1, 1, 2, 2, 3, 3, 5, 5, 7 };
             for (int points = 0; points <= QualityMath.IncPerItemMax; points++)
             {
                 int maxInc = QualityMath.MinerMaxInc(points);
-                Assert(maxInc == points / 2,
-                    "collector roll: max ore points == floor(building points / 2) for " + points);
-                Assert(maxInc >= 0 && maxInc <= QualityMath.IncPerItemMax,
-                    "collector roll: max ore points stay inside 0..10 for " + points);
+                Assert(maxInc == expectedRolls[points],
+                    "collector roll: max ore points mismatch for " + points);
+                Assert(maxInc >= 0 && maxInc <= 7,
+                    "collector roll: max ore points stay inside 0..7 for " + points);
 
                 int inc = QualityMath.StationIncAfterTransfer(0, 10, maxInc, 10);
                 int expected = 10 * maxInc;
@@ -90,10 +91,10 @@ namespace DSPQualitySystem.OfflineTests
                 }
             }
 
-            // 10 points -> 5 rolls x up to 2% (curve-independent constant 2%/point) => 5 points max,
-            // which is the documented "max ore level never above half the miner points" rule.
-            Assert(QualityMath.MinerMaxInc(10) == 5,
-                "collector roll: a 10-point vein collector caps ore at 5 points");
+            Assert(QualityMath.MinerMaxInc(10) == 7,
+                "collector roll: a 10-point vein collector caps ore at 7 points");
+            Assert(QualityMath.MinerMaxInc(8) == 5,
+                "collector roll: an 8-point vein collector caps ore at 5 points");
             Assert(QualityMath.MinerMaxInc(1) == 0,
                 "collector roll: 1 building point gives no roll");
         }

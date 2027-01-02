@@ -19,27 +19,137 @@ namespace DSPQualitySystem.Patches
     /// </summary>
     internal static class P9_WindowQualityBadges
     {
-        private static string BuildText(int planetId, int entityId, string label)
+        private static float FactorOf(int inc)
         {
-            int inc = QualityData.GetBuildingInc(planetId, entityId);
             float factor = QualityMath.SpeedFactorFor(inc, QualityConfig.SpeedBonusIsCurve,
                 QualityConfig.SpeedPerPointClamped, QualityConfig.MaxSpeedBonusClamped);
             if (!(factor > 0f) || float.IsNaN(factor))
             {
-                factor = 1f;
+                return 1f;
             }
-            float upgrade = QualityMath.UpgradeCurveChance(inc);
-            return "品质 " + inc + "/10 ｜ " + label + " ×" + factor.ToString("0.00")
-                + " ｜ 升品 " + upgrade.ToString("0") + "%";
+            return factor;
         }
 
-        private static void Show(QualityWindowBadgeHost host, Text title, int planetId, int entityId, string label)
+        private static string UpgradePart(int inc)
         {
-            if (host == null || title == null)
+            if (inc >= 10)
             {
-                return;
+                return "必+2";
             }
-            host.SetText(BuildText(planetId, entityId, label));
+            return QualityMath.UpgradeCurveChance(inc).ToString("0") + "%";
+        }
+
+        private static int VeinSavePercent(float factor)
+        {
+            if (factor <= 1f)
+            {
+                return 0;
+            }
+            return Mathf.RoundToInt((1f - 1f / factor) * 100f);
+        }
+
+        private static string BuildAssemblerText(int planetId, int entityId)
+        {
+            int inc = QualityData.GetBuildingInc(planetId, entityId);
+            return "品质 " + inc + "/10 ｜ 速度 ×" + FactorOf(inc).ToString("0.00")
+                + " ｜ 升品 " + UpgradePart(inc);
+        }
+
+        private static string BuildMinerText(int planetId, int entityId, bool isWater)
+        {
+            int inc = QualityData.GetBuildingInc(planetId, entityId);
+            float f = FactorOf(inc);
+            int ore = QualityMath.MinerRollsOf(inc);
+            if (isWater)
+            {
+                return "品质 " + inc + "/10 ｜ 速度 ×" + f.ToString("0.00") + " ｜ 附点 +" + ore;
+            }
+            return "品质 " + inc + "/10 ｜ 速度 ×" + f.ToString("0.00")
+                + " ｜ 节矿 -" + VeinSavePercent(f) + "% ｜ 附点 +" + ore;
+        }
+
+        private static string BuildLabText(int planetId, int entityId, bool researchMode)
+        {
+            int inc = QualityData.GetBuildingInc(planetId, entityId);
+            float f = FactorOf(inc);
+            if (researchMode)
+            {
+                return "品质 " + inc + "/10 ｜ 科研 ×" + f.ToString("0.00");
+            }
+            return "品质 " + inc + "/10 ｜ 速度 ×" + f.ToString("0.00")
+                + " ｜ 升品 " + UpgradePart(inc);
+        }
+
+        private static string BuildGeneratorText(int planetId, int entityId, ref PowerGeneratorComponent gen)
+        {
+            int inc = QualityData.GetBuildingInc(planetId, entityId);
+            float f = FactorOf(inc);
+            if (gen.gamma)
+            {
+                int lens = Mathf.RoundToInt(QualityMath.GammaLensSaveChance(f));
+                return "品质 " + inc + "/10 ｜ 功率 ×" + f.ToString("0.00") + " ｜ 透镜省耗 " + lens + "%";
+            }
+            if (!gen.wind && !gen.photovoltaic && !gen.geothermal)
+            {
+                return "品质 " + inc + "/10 ｜ 发电 ×" + f.ToString("0.00")
+                    + " ｜ 燃料效率 ×" + f.ToString("0.00");
+            }
+            return "品质 " + inc + "/10 ｜ 发电 ×" + f.ToString("0.00");
+        }
+
+        private static string BuildTurretText(int planetId, int entityId)
+        {
+            int inc = QualityData.GetBuildingInc(planetId, entityId);
+            float f = FactorOf(inc);
+            float dmg = QualityMath.HalfCurveFactor(f);
+            return "品质 " + inc + "/10 ｜ 射速 ×" + f.ToString("0.00")
+                + " ｜ 伤害 ×" + dmg.ToString("0.00");
+        }
+
+        private static string BuildStationText(int planetId, int entityId, StationComponent st)
+        {
+            int inc = QualityData.GetBuildingInc(planetId, entityId);
+            float f = FactorOf(inc);
+            if (st.isCollector)
+            {
+                return "品质 " + inc + "/10 ｜ 采集 ×" + f.ToString("0.00")
+                    + " ｜ 附点 +" + QualityMath.MinerRollsOf(inc);
+            }
+            if (st.isVeinCollector)
+            {
+                return "品质 " + inc + "/10 ｜ 速度 ×" + f.ToString("0.00")
+                    + " ｜ 节矿 -" + VeinSavePercent(f) + "% ｜ 附点 +" + QualityMath.MinerRollsOf(inc);
+            }
+            float cap = QualityMath.HalfCurveFactor(f);
+            return "品质 " + inc + "/10 ｜ 充电 ×" + f.ToString("0.00")
+                + " ｜ 航速 ×" + f.ToString("0.00")
+                + " ｜ 运力 ×" + cap.ToString("0.00");
+        }
+
+        private static string BuildSpraycoaterText(int planetId, int entityId, ref SpraycoaterComponent comp)
+        {
+            int inc = QualityData.GetBuildingInc(planetId, entityId);
+            float upgrade = QualityMath.UpgradeCurveChance(inc);
+            if (QualityData.HasRecyclerOutput(planetId, entityId))
+            {
+                return "品质 " + inc + "/10 ｜ 拆解回收 25%";
+            }
+            if (comp.incItemId > 0 && comp.incCount > 0)
+            {
+                int catQ = QualityData.GetSprayerCatalystQuality(planetId, entityId);
+                int eff = P6_SprayerCatalyst.EffectiveAbilityFor(planetId, entityId, comp.incItemId, comp.incAbility);
+                return "品质 " + inc + "/10 ｜ 罐品 " + catQ + "→喷涂≤" + eff
+                    + "点 ｜ 额外+1 " + upgrade.ToString("0") + "%";
+            }
+            return "品质 " + inc + "/10 ｜ 额外+1 " + upgrade.ToString("0") + "% ｜ 拆解 25%";
+        }
+
+        private static void ShowText(QualityWindowBadgeHost host, string text)
+        {
+            if (host != null)
+            {
+                host.SetText(text);
+            }
         }
 
         private static QualityWindowBadgeHost Host(Text title)
@@ -75,8 +185,8 @@ namespace DSPQualitySystem.Patches
                     {
                         return;
                     }
-                    Show(Host(__instance.titleText), __instance.titleText,
-                        __instance.factory.planetId, pool[id].entityId, "速度");
+                    ShowText(Host(__instance.titleText),
+                        BuildAssemblerText(__instance.factory.planetId, pool[id].entityId));
                 }
                 catch (Exception)
                 {
@@ -101,8 +211,9 @@ namespace DSPQualitySystem.Patches
                     {
                         return;
                     }
-                    Show(Host(__instance.titleText), __instance.titleText,
-                        __instance.factory.planetId, pool[id].entityId, "速度");
+                    ShowText(Host(__instance.titleText),
+                        BuildMinerText(__instance.factory.planetId, pool[id].entityId,
+                            pool[id].type == EMinerType.Water));
                 }
                 catch (Exception)
                 {
@@ -117,8 +228,6 @@ namespace DSPQualitySystem.Patches
             {
                 try
                 {
-                    // UILabWindow.factory is private in vanilla; all building windows inspect the
-                    // local planet, so resolve it from GameMain instead of reflection.
                     PlanetData planet = GameMain.localPlanet;
                     if (__instance == null || planet == null || planet.factory == null
                         || planet.factory.factorySystem == null)
@@ -131,8 +240,8 @@ namespace DSPQualitySystem.Patches
                     {
                         return;
                     }
-                    Show(Host(__instance.titleText), __instance.titleText,
-                        planet.factory.planetId, pool[id].entityId, "速度");
+                    ShowText(Host(__instance.titleText),
+                        BuildLabText(planet.factory.planetId, pool[id].entityId, pool[id].researchMode));
                 }
                 catch (Exception)
                 {
@@ -157,8 +266,8 @@ namespace DSPQualitySystem.Patches
                     {
                         return;
                     }
-                    Show(Host(__instance.titleText), __instance.titleText,
-                        __instance.factory.planetId, pool[id].entityId, "发电");
+                    ShowText(Host(__instance.titleText),
+                        BuildGeneratorText(__instance.factory.planetId, pool[id].entityId, ref pool[id]));
                 }
                 catch (Exception)
                 {
@@ -185,8 +294,8 @@ namespace DSPQualitySystem.Patches
                     {
                         return;
                     }
-                    Show(Host(__instance.titleText), __instance.titleText,
-                        planet.factory.planetId, pool[id].entityId, "速度");
+                    ShowText(Host(__instance.titleText),
+                        BuildTurretText(planet.factory.planetId, pool[id].entityId));
                 }
                 catch (Exception)
                 {
@@ -213,8 +322,8 @@ namespace DSPQualitySystem.Patches
                     {
                         return;
                     }
-                    Show(Host(__instance.titleText), __instance.titleText,
-                        planet.factory.planetId, pool[id].entityId, "充电");
+                    ShowText(Host(__instance.titleText),
+                        BuildStationText(planet.factory.planetId, pool[id].entityId, pool[id]));
                 }
                 catch (Exception)
                 {
@@ -240,14 +349,124 @@ namespace DSPQualitySystem.Patches
                     {
                         return;
                     }
-                    // UISpraycoaterWindow has no titleText field in vanilla; use the window root.
                     QualityCornerBadgeHost host =
                         __instance.gameObject.GetComponent<QualityCornerBadgeHost>();
                     if (host == null)
                     {
                         host = __instance.gameObject.AddComponent<QualityCornerBadgeHost>();
                     }
-                    host.SetText(BuildText(__instance.factory.planetId, pool[id].entityId, "喷涂"));
+                    host.SetText(BuildSpraycoaterText(__instance.factory.planetId, pool[id].entityId, ref pool[id]));
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(UIEjectorWindow), "_OnUpdate")]
+        internal static class EjectorWindow_Postfix
+        {
+            private static void Postfix(UIEjectorWindow __instance)
+            {
+                try
+                {
+                    if (__instance == null || __instance.factory == null || __instance.factorySystem == null)
+                    {
+                        return;
+                    }
+                    int id = __instance.ejectorId;
+                    EjectorComponent[] pool = __instance.factorySystem.ejectorPool;
+                    if (pool == null || id <= 0 || id >= pool.Length || pool[id].id != id)
+                    {
+                        return;
+                    }
+                    int inc = QualityData.GetBuildingInc(__instance.factory.planetId, pool[id].entityId);
+                    ShowText(Host(__instance.titleText),
+                        "品质 " + inc + "/10 ｜ 发射 ×" + FactorOf(inc).ToString("0.00"));
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(UISiloWindow), "_OnUpdate")]
+        internal static class SiloWindow_Postfix
+        {
+            private static void Postfix(UISiloWindow __instance)
+            {
+                try
+                {
+                    if (__instance == null || __instance.factory == null || __instance.factorySystem == null)
+                    {
+                        return;
+                    }
+                    int id = __instance.siloId;
+                    SiloComponent[] pool = __instance.factorySystem.siloPool;
+                    if (pool == null || id <= 0 || id >= pool.Length || pool[id].id != id)
+                    {
+                        return;
+                    }
+                    int inc = QualityData.GetBuildingInc(__instance.factory.planetId, pool[id].entityId);
+                    ShowText(Host(__instance.titleText),
+                        "品质 " + inc + "/10 ｜ 发射 ×" + FactorOf(inc).ToString("0.00"));
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(UIPowerExchangerWindow), "_OnUpdate")]
+        internal static class PowerExchangerWindow_Postfix
+        {
+            private static void Postfix(UIPowerExchangerWindow __instance)
+            {
+                try
+                {
+                    if (__instance == null || __instance.factory == null || __instance.factory.powerSystem == null)
+                    {
+                        return;
+                    }
+                    int id = __instance.exchangerId;
+                    PowerExchangerComponent[] pool = __instance.factory.powerSystem.excPool;
+                    if (pool == null || id <= 0 || id >= pool.Length || pool[id].id != id)
+                    {
+                        return;
+                    }
+                    int inc = QualityData.GetBuildingInc(__instance.factory.planetId, pool[id].entityId);
+                    ShowText(Host(__instance.titleText),
+                        "品质 " + inc + "/10 ｜ 充放 ×" + FactorOf(inc).ToString("0.00"));
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(UIBattleBaseWindow), "_OnUpdate")]
+        internal static class BattleBaseWindow_Postfix
+        {
+            private static void Postfix(UIBattleBaseWindow __instance)
+            {
+                try
+                {
+                    if (__instance == null || __instance.factory == null || __instance.factory.defenseSystem == null)
+                    {
+                        return;
+                    }
+                    int id = __instance.battleBaseId;
+                    BattleBaseComponent[] pool = __instance.factory.defenseSystem.battleBases.buffer;
+                    if (pool == null || id <= 0 || id >= pool.Length || pool[id] == null || pool[id].id != id)
+                    {
+                        return;
+                    }
+                    int inc = QualityData.GetBuildingInc(__instance.factory.planetId, pool[id].entityId);
+                    float f = FactorOf(inc);
+                    float range = QualityMath.HalfCurveFactor(f);
+                    ShowText(Host(__instance.titleText),
+                        "品质 " + inc + "/10 ｜ 充能 ×" + f.ToString("0.00")
+                        + " ｜ 范围 ×" + range.ToString("0.00"));
                 }
                 catch (Exception)
                 {

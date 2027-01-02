@@ -2899,3 +2899,24 @@ Lead 实机复核（m02553）报告两处仍未修复：
 
 
 
+
+## 27.39 v0.24.0 品质系统深化、盲区修复、临时 R2 DSPCore 兼容与发包（2027-01-02）
+
+### 27.39.1 功能与修复清单
+- **方案 1（增产剂品质抬高喷涂上限）**：新增 `QualityData.SprayerTank.cs`、`Patches/P6_SprayerCatalyst.cs`，维护罐内增产剂平均品质账本并持久化到 `sprayerTanks`；Mk.I `1→4`、Mk.II `2→6`、Mk.III `4→9`（叠加 10 点喷涂机额外 `+1` 最高 10 点），`incAbility` 在 `Finalizer` 中还原为原版 `1/2/4`。
+- **方案 2（喷涂机 25% 原料拆解返料）**：重构 `QualityData.Recycler.cs`、`Patches/P7_Recycler.cs`；非增产剂可合成物品经 `incBeltId`（上方带）送入，按主配方 25% 返还等品质原料（无额外 `+1`，液体等同普通物品）并经 `cargoBeltId`（下方带）吐出，带持久化输出队列 `q` 与满带背压。
+- **采集系附点上限抬至 7**：`QualityMath.MinerRollsOf` 改为 `floor(inc/2) + (inc>=8?1:0) + (inc>=10?1:0)` 封顶 7（`0..1→0, 2..3→1, 4..5→2, 6..7→3, 8..9→5, 10→7`）。
+- **全建筑职阶差异化品质词条**：新增 `Patches/P9_ClassBonuses.cs`，更新 `QualityMath.ExtraBonuses.cs`、`P3_Speed.cs`、`P5_PowerGen.cs`、`P5_TurretFireRate.cs`、`P0_OrbitalCollector.cs`（节矿最高 -50%、轨道采集器速度+附点、物流塔航速 2.00× / 运力曲速 1.50×、防御塔射速 2.00× / 伤害 1.50×、燃料热效率 2.00×、射线接收站暖机加速与 50% 省透镜、能量枢纽 2.00×、战场分析基站速度 2.00× / 范围 1.50×）。
+- **四处盲区修复**：补全研究站矩阵合成模式（`Patches/P0_LabAssemble.cs` 等）、修复行星护盾平均品质分母遗漏 0 点发生器（`P9_RemainingBonuses.cs`）、更新 7 类并新增 4 类窗口品质条（`P9_WindowQualityBadges.cs`）、补全轨道采集器速度加成（`P0_OrbitalCollector.cs`）。
+- **版本与 R2 发包**：版本号升至 `0.24.0`（保留 20 项 cfg 键与 `refs\DSPCore.dll`）；重写 `tools/r2/manifest.template.json`、`tools/r2/README.md`、`tools/r2/CHANGELOG.md`。
+
+### 27.39.2 【临时兼容项目 — 待回滚】DSPCore 0.3.0 双 ABI 兼容层
+- **原因**：DSPCore 开发者尚未将最新 `DSPCore 0.3.0`（`refs\DSPCore.dll`，`AssemblyVersion 0.3.0.0`，SHA256 `6C438A30…CF906E`，`ModContext.Save.Register`）上传至 R2。当前游戏与玩家从 R2 获取的 `DSPModding-DSPCore-0.3.0` 仍为较早构建（`AssemblyVersion 0.0.0.0`，SHA256 `BB60A6F6…EC94CB`，`ModExtensions.Save(mod, export, import, configure)` 且 `IntoOtherSave` 位于 `SaveOptions`）。
+- **临时方案**：新增 `DspCoreCompat.cs`（反射同时支持两个 ABI），`Plugin.cs` 暂经 `DspCoreCompat.RegisterSave(...)` 注册侧车存档；IL 元数据比对确认其余 20+ 个 DSPCore 成员完全一致。
+- **待回滚步骤**（待 R2 上 DSPCore 更新至新版后执行）：删除 `DspCoreCompat.cs`、`Plugin.cs` 恢复直接调用 `Mod.Save.Register(...)`、`tests/OfflineTests/Checks.MigrationAudit.cs` 恢复原断言，并移除开发文档与 R2 文档中的临时兼容说明。
+
+### 27.39.3 构建、离线测试、实机调试与 R2 发包证据
+- **构建部署**：`build.ps1 -Deploy` → `BUILD OK`（0 警告 / 0 错误）、`DEPLOY OK`；`bin\Release\DSPQualitySystem.dll` **`401,408` 字节**，SHA256 **`8229DEAD0D0F93E171858FA06F01989DB94FB5C2B255AE481A288F88BAEE2E83`**。
+- **离线测试**：`tests\run-tests.ps1` → **`ALL PASS (101 checks)`**（含新增 `Checks.V0240.cs`）。
+- **实机调试（先前的 `0.23.0` 双 ABI 构建，PID 9684）**：DSPCore 正常绑定并自动选用 `abi=ModExtensions.Save`；`Harmony PatchAll OK patchedMethods=48`、`inspect_patches` 119 个方法 / 185 条补丁；`P6_SprayerCatalyst`、`P5_Sprayer`（#366）、`P7_Recycler`（`mode=disassemble-25% selfCheck=ok`）、`P0_LabAssemble`（3/3）、`P9_ClassBonuses`（4/4）全部武装且 0 `MISSING` / 0 `MISMATCH`；`get_exceptions` 0 异常；原油萃取站窗口实测 `品质 0/10 ｜ 速度 ×1.00 ｜ 节矿 -0% ｜ 附点 +0`；`watch_entity` 2×30 帧采样无异常；`.dspcore` 侧车 `save_game` / `load_save` 往返读写 71 B 正常（已清理临时档与恢复 `AllowWrites=false`）。顺带记录已知 UI 轻微重叠：左上角 `优先高品 [LeftAlt+Q]` 与建筑面板标题位置重叠，待后续单独处理。
+- **R2 发布包**：`tools\pack-r2modman.ps1` → `R2 PACKAGE OK`；`dist\DSPQualitySystem-0.24.0-r2modman.zip` **`222,862` 字节**，SHA256 **`B066DB94D8482CB4E0184C8C22F664B45356F4C3F9278377CBD4D0F543081492`**；`manifest.json` 校验通过（`version=0.24.0`、`description=149 chars`、无多余引用 DLL）。

@@ -112,6 +112,20 @@ namespace DSPQualitySystem.Patches
                 LogInfo(log, "[QSystem][powerrange] " + Patches.P5_PowerRange.Describe());
                 Patches.P5_Launcher.Apply(harmony);
                 LogInfo(log, "[QSystem][launcher] " + Patches.P5_Launcher.Describe());
+
+                // Blind-spot fix #1: matrix synthesis mode on research labs.
+                Patches.P0_LabAssemble.Apply(harmony);
+                LogInfo(log, "[QSystem][labassemble] " + Patches.P0_LabAssemble.Describe());
+
+                // Differentiated building-class bonuses (station speed/carry, exchanger, battle base).
+                Patches.P9_ClassBonuses.Apply(harmony);
+                LogInfo(log, "[QSystem][classbonus] " + Patches.P9_ClassBonuses.Describe());
+
+                // Scheme 1: proliferator bottle quality raises effective spray ability.
+                // Must be registered BEFORE P5_Sprayer so the boosted incAbility is active during spray.
+                Patches.P6_SprayerCatalyst.Apply(harmony);
+                LogInfo(log, "[QSystem][spraycat] " + Patches.P6_SprayerCatalyst.Describe());
+
                 Patches.P5_Sprayer.Apply(harmony);
                 LogInfo(log, "[QSystem][sprayer] " + Patches.P5_Sprayer.Describe());
 

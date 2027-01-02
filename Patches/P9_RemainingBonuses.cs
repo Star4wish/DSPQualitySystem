@@ -140,20 +140,17 @@ namespace DSPQualitySystem.Patches
                         continue;
                     }
                     int inc = QualityData.GetBuildingInc(field.planet.id, buffer[i].entityId);
-                    if (inc > 0)
-                    {
-                        sum += inc;
-                        count++;
-                    }
+                    sum += inc;
+                    count++;
                 }
                 if (count <= 0)
                 {
                     return 1f;
                 }
-                int average = (sum + count / 2) / count;
-                if (average > Cargo.kIncLevelMax)
+                int average = QualityMath.ShieldAverageQuality(sum, count);
+                if (average <= 0)
                 {
-                    average = Cargo.kIncLevelMax;
+                    return 1f;
                 }
                 float factor = QualityMath.SpeedFactorFor(average, QualityConfig.SpeedBonusIsCurve,
                     QualityConfig.SpeedPerPointClamped, QualityConfig.MaxSpeedBonusClamped);

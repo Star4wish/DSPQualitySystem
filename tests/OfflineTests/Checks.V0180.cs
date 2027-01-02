@@ -159,10 +159,11 @@ namespace DSPQualitySystem.OfflineTests
             AssertNear(QualityMath.MinerChance(1, minerChancePerPoint), 100f, 1e-4f,
                 "miner chance per point 100: a 1-point miner rolls at 100% (but has no roll)");
 
+            int[] expectedRolls = { 0, 0, 1, 1, 2, 2, 3, 3, 5, 5, 7 };
             for (int points = 0; points <= MaxLevel; points++)
             {
-                Assert(QualityMath.MinerRollsOf(points) == points / 2,
-                    "miner rolls: floor(points / 2) at " + points + " points");
+                Assert(QualityMath.MinerRollsOf(points) == expectedRolls[points],
+                    "miner rolls mismatch at " + points + " points");
                 float chance = QualityMath.MinerChance(points, minerChancePerPoint);
                 if (points <= 0)
                 {
@@ -176,7 +177,8 @@ namespace DSPQualitySystem.OfflineTests
 
             Assert(QualityMath.MinerRollsOf(2) == 1, "miner rolls: 2 points = 1 point per item");
             Assert(QualityMath.MinerRollsOf(4) == 2, "miner rolls: 4 points = 2 points per item");
-            Assert(QualityMath.MinerRollsOf(10) == 5, "miner rolls: 10 points = 5 points per item");
+            Assert(QualityMath.MinerRollsOf(8) == 5, "miner rolls: 8 points = 5 points per item");
+            Assert(QualityMath.MinerRollsOf(10) == 7, "miner rolls: 10 points = 7 points per item");
             Assert(QualityMath.MinerRollsOf(1) == 0, "miner rolls: 1 point stays at 0 (no half point)");
 
             var rng = new Random(4242);
@@ -185,9 +187,7 @@ namespace DSPQualitySystem.OfflineTests
                 Assert(QualityMath.RollPercent(100f, rng), "miner chance: 100% must always hit");
             }
 
-            // a 100% roll at every point level is exactly the "guaranteed per two levels" rule; the
-            // collected ore therefore never exceeds MinerMaxInc(points) and never drops below it.
-            Assert(QualityMath.MinerMaxInc(10) == 5, "miner rolls: 10-point miner caps ore at 5 points");
+            Assert(QualityMath.MinerMaxInc(10) == 7, "miner rolls: 10-point miner caps ore at 7 points");
         }
 
         // ------------------------------------------------------------------ v0.18.0 issue 4

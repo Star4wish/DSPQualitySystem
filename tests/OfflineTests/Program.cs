@@ -151,6 +151,10 @@ namespace DSPQualitySystem.OfflineTests
             Check("v0.22.0 JsonLite depth limit (64 accepted / 65 rejected)", CheckJsonDepthLimit);
             Check("v0.22.0 instant-build multi-grid take (exact count / points / conservation)",
                 CheckTakeBestGrids);
+            Check("v0.24.0 miner cap-7 table (0..7 with +1 at 8 and +1 at 10)", CheckMinerCap7Table);
+            Check("v0.24.0 sprayer catalyst ability & tank ledger round trip", CheckSprayerCatalystAbilityAndTank);
+            Check("v0.24.0 recycler 25% disassembly & output queue round trip", CheckRecyclerDisassemble25AndQueue);
+            Check("v0.24.0 class bonuses & shield average denominator fix", CheckClassBonusesAndShieldAvg);
 
             Console.WriteLine("-----------------------------------------------------");
             if (_failures == 0)

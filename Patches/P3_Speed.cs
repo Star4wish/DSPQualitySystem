@@ -202,7 +202,8 @@ namespace DSPQualitySystem.Patches
         /// the ambient scope here; the source is still counted to keep the two log lines comparable.
         /// </summary>
         [HarmonyPriority(Priority.Low)]
-        private static void MinerPrefix(ref MinerComponent __instance, PlanetFactory factory, ref float power)
+        private static void MinerPrefix(ref MinerComponent __instance, PlanetFactory factory, ref float power,
+            ref float miningRate)
         {
             if (QualityConfig.SpeedBonus == null || !QualityConfig.SpeedBonus.Value)
             {
@@ -235,6 +236,10 @@ namespace DSPQualitySystem.Patches
 
                 float before = power;
                 power = before * factor;
+                if (miningRate > 0f)
+                {
+                    miningRate = QualityMath.VeinMiningRateFrom(miningRate, factor);
+                }
 
                 _minerEffective++;
                 if (QualityEnv.AmbientPlanetId > 0)

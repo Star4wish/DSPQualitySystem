@@ -49,10 +49,27 @@ namespace DSPQualitySystem.Patches
         /// </summary>
         [ThreadStatic] private static int[] _before;
 
-        private static void Prefix(StationComponent __instance)
+        private static void Prefix(StationComponent __instance, PlanetFactory factory, ref float collectSpeedRate)
         {
             try
             {
+                if (QualityConfig.Enabled.Value && QualityConfig.SpeedBonus != null
+                    && QualityConfig.SpeedBonus.Value && __instance.isCollector
+                    && factory != null && factory.planet != null && __instance.entityId > 0
+                    && collectSpeedRate > 0f)
+                {
+                    int inc = QualityData.GetBuildingInc(factory.planet.id, __instance.entityId);
+                    if (inc > 0)
+                    {
+                        float factor = QualityMath.SpeedFactorFor(inc, QualityConfig.SpeedBonusIsCurve,
+                            QualityConfig.SpeedPerPointClamped, QualityConfig.MaxSpeedBonusClamped);
+                        if (factor > 1f && !float.IsNaN(factor))
+                        {
+                            collectSpeedRate *= factor;
+                        }
+                    }
+                }
+
                 StationStore[] store = __instance.storage;
                 if (store == null || store.Length == 0)
                 {

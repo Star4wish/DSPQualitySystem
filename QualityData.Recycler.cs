@@ -40,6 +40,65 @@ namespace DSPQualitySystem
         /// impossible capacity.</summary>
         public const int DefaultCapacity = 600;
 
+        /// <summary>Scheme 2 disassembly return rate (25% of main recipe ingredients).</summary>
+        public const double DisassembleReturnRate = 0.25;
+
+        /// <summary>Max distinct queued entries per recycler before backpressure clamps.</summary>
+        public const int MaxPendingOutputs = 64;
+
+        /// <summary>
+        /// True when a recipe can be safely reversed by the disassembly recycler:
+        /// non-fractionate, single-result matching targetItemId, at least one positive ingredient,
+        /// and no self-referencing ingredient loop.
+        /// </summary>
+        public static bool IsValidDisassembleRecipe(int targetItemId, int[] items, int[] itemCounts,
+            int[] results, int[] resultCounts, bool isFractionate)
+        {
+            if (targetItemId <= 0 || isFractionate
+                || items == null || itemCounts == null || results == null || resultCounts == null
+                || items.Length == 0 || items.Length != itemCounts.Length
+                || results.Length != 1 || resultCounts.Length != 1
+                || results[0] != targetItemId || resultCounts[0] <= 0)
+            {
+                return false;
+            }
+
+            bool hasIngredient = false;
+            for (int i = 0; i < items.Length; i++)
+            {
+                if (items[i] == targetItemId)
+                {
+                    return false;
+                }
+                if (items[i] > 0 && itemCounts[i] > 0)
+                {
+                    hasIngredient = true;
+                }
+            }
+            return hasIngredient;
+        }
+
+        /// <summary>
+        /// Compute ingredient yield for disassembling <paramref name="recycledCount"/> items at 25%.
+        /// Fractional remainder is resolved stochastically via <paramref name="rollProb"/>.
+        /// </summary>
+        public static int RollDisassembleCount(int ingredientCount, int resultCount, int recycledCount,
+            Func<double, bool> rollProb)
+        {
+            if (ingredientCount <= 0 || resultCount <= 0 || recycledCount <= 0)
+            {
+                return 0;
+            }
+            double expected = DisassembleReturnRate * recycledCount * ingredientCount / resultCount;
+            int whole = (int)Math.Floor(expected);
+            double frac = expected - whole;
+            if (frac > 1e-9 && rollProb != null && rollProb(frac))
+            {
+                whole++;
+            }
+            return whole;
+        }
+
         /// <summary>Points carried by one belt cargo (negative values are treated as no points).</summary>
         public static int PointsFromCargoInc(int cargoInc)
         {
@@ -112,10 +171,21 @@ namespace DSPQualitySystem
         public int Points;
     }
 
+    /// <summary>One pending ingredient stack waiting to exit the disassembly recycler's output belt.</summary>
+    public struct RecyclerOutputItem
+    {
+        public int ItemId;
+        public int Count;
+        public byte Quality;
+    }
+
     public static partial class QualityData
     {
         private static readonly Dictionary<int, Dictionary<int, RecyclerState>> RecyclersByPlanet =
             new Dictionary<int, Dictionary<int, RecyclerState>>();
+
+        private static readonly Dictionary<int, Dictionary<int, List<RecyclerOutputItem>>> RecyclerQueuesByPlanet =
+            new Dictionary<int, Dictionary<int, List<RecyclerOutputItem>>>();
 
         /// <summary>
         /// v0.20.1: spray-coater ticks run on parallel worker threads, so the nested dictionaries
@@ -243,21 +313,144 @@ namespace DSPQualitySystem
             }
         }
 
+        public static void EnqueueRecyclerOutput(int planetId, int entityId, int itemId, int count, byte quality)
+        {
+            if (planetId < 0 || entityId <= 0 || itemId <= 0 || count <= 0)
+            {
+                return;
+            }
+            byte q = (byte)QualityMath.ClampLevel(quality, QualityMath.IncPerItemMax);
+            lock (RecyclerSync)
+            {
+                Dictionary<int, List<RecyclerOutputItem>> map;
+                if (!RecyclerQueuesByPlanet.TryGetValue(planetId, out map) || map == null)
+                {
+                    map = new Dictionary<int, List<RecyclerOutputItem>>();
+                    RecyclerQueuesByPlanet[planetId] = map;
+                }
+                List<RecyclerOutputItem> queue;
+                if (!map.TryGetValue(entityId, out queue) || queue == null)
+                {
+                    queue = new List<RecyclerOutputItem>();
+                    map[entityId] = queue;
+                }
+                if (queue.Count > 0)
+                {
+                    int lastIdx = queue.Count - 1;
+                    RecyclerOutputItem last = queue[lastIdx];
+                    if (last.ItemId == itemId && last.Quality == q)
+                    {
+                        long merged = (long)last.Count + count;
+                        last.Count = merged > int.MaxValue ? int.MaxValue : (int)merged;
+                        queue[lastIdx] = last;
+                        return;
+                    }
+                }
+                if (queue.Count >= QualityRecyclerMath.MaxPendingOutputs)
+                {
+                    return;
+                }
+                queue.Add(new RecyclerOutputItem { ItemId = itemId, Count = count, Quality = q });
+            }
+        }
+
+        public static bool HasRecyclerOutput(int planetId, int entityId)
+        {
+            if (planetId < 0 || entityId <= 0)
+            {
+                return false;
+            }
+            lock (RecyclerSync)
+            {
+                Dictionary<int, List<RecyclerOutputItem>> map;
+                List<RecyclerOutputItem> queue;
+                return RecyclerQueuesByPlanet.TryGetValue(planetId, out map)
+                    && map != null
+                    && map.TryGetValue(entityId, out queue)
+                    && queue != null
+                    && queue.Count > 0;
+            }
+        }
+
+        public static bool PeekRecyclerOutput(int planetId, int entityId, out RecyclerOutputItem entry)
+        {
+            entry = default(RecyclerOutputItem);
+            if (planetId < 0 || entityId <= 0)
+            {
+                return false;
+            }
+            lock (RecyclerSync)
+            {
+                Dictionary<int, List<RecyclerOutputItem>> map;
+                List<RecyclerOutputItem> queue;
+                if (!RecyclerQueuesByPlanet.TryGetValue(planetId, out map) || map == null
+                    || !map.TryGetValue(entityId, out queue) || queue == null || queue.Count == 0)
+                {
+                    return false;
+                }
+                entry = queue[0];
+                return true;
+            }
+        }
+
+        public static void ConsumeRecyclerOutput(int planetId, int entityId, int count)
+        {
+            if (planetId < 0 || entityId <= 0 || count <= 0)
+            {
+                return;
+            }
+            lock (RecyclerSync)
+            {
+                Dictionary<int, List<RecyclerOutputItem>> map;
+                List<RecyclerOutputItem> queue;
+                if (!RecyclerQueuesByPlanet.TryGetValue(planetId, out map) || map == null
+                    || !map.TryGetValue(entityId, out queue) || queue == null || queue.Count == 0)
+                {
+                    return;
+                }
+                RecyclerOutputItem head = queue[0];
+                head.Count -= count;
+                if (head.Count <= 0)
+                {
+                    queue.RemoveAt(0);
+                    if (queue.Count == 0)
+                    {
+                        map.Remove(entityId);
+                        if (map.Count == 0)
+                        {
+                            RecyclerQueuesByPlanet.Remove(planetId);
+                        }
+                    }
+                }
+                else
+                {
+                    queue[0] = head;
+                }
+            }
+        }
+
         /// <summary>Forget everything about one recycler (demolished / no longer a recycler).</summary>
         public static void ClearRecyclerState(int planetId, int entityId)
         {
             lock (RecyclerSync)
             {
                 Dictionary<int, RecyclerState> map;
-                if (!RecyclersByPlanet.TryGetValue(planetId, out map) || map == null)
+                if (RecyclersByPlanet.TryGetValue(planetId, out map) && map != null)
                 {
-                    return;
+                    map.Remove(entityId);
+                    if (map.Count == 0)
+                    {
+                        RecyclersByPlanet.Remove(planetId);
+                    }
                 }
-
-                map.Remove(entityId);
-                if (map.Count == 0)
+                Dictionary<int, List<RecyclerOutputItem>> qmap;
+                if (RecyclerQueuesByPlanet.TryGetValue(planetId, out qmap) && qmap != null)
                 {
-                    RecyclersByPlanet.Remove(planetId);
+                    qmap.Remove(entityId);
+                    if (qmap.Count == 0)
+                    {
+                        RecyclerQueuesByPlanet.Remove(planetId);
+                    }
                 }
             }
         }
@@ -268,9 +461,14 @@ namespace DSPQualitySystem
             lock (RecyclerSync)
             {
                 Dictionary<int, RecyclerState> map;
-                return RecyclersByPlanet.TryGetValue(planetId, out map)
-                    && map != null
-                    && map.ContainsKey(entityId);
+                if (RecyclersByPlanet.TryGetValue(planetId, out map) && map != null && map.ContainsKey(entityId))
+                {
+                    return true;
+                }
+                Dictionary<int, List<RecyclerOutputItem>> qmap;
+                List<RecyclerOutputItem> queue;
+                return RecyclerQueuesByPlanet.TryGetValue(planetId, out qmap) && qmap != null
+                    && qmap.TryGetValue(entityId, out queue) && queue != null && queue.Count > 0;
             }
         }
 
@@ -279,13 +477,18 @@ namespace DSPQualitySystem
         {
             lock (RecyclerSync)
             {
+                var set = new HashSet<int>();
                 Dictionary<int, RecyclerState> map;
-                if (!RecyclersByPlanet.TryGetValue(planetId, out map) || map == null)
+                if (RecyclersByPlanet.TryGetValue(planetId, out map) && map != null)
                 {
-                    return new List<int>();
+                    foreach (int id in map.Keys) set.Add(id);
                 }
-
-                return new List<int>(map.Keys);
+                Dictionary<int, List<RecyclerOutputItem>> qmap;
+                if (RecyclerQueuesByPlanet.TryGetValue(planetId, out qmap) && qmap != null)
+                {
+                    foreach (int id in qmap.Keys) set.Add(id);
+                }
+                return new List<int>(set);
             }
         }
 
@@ -295,7 +498,9 @@ namespace DSPQualitySystem
         {
             lock (RecyclerSync)
             {
-                return new List<int>(RecyclersByPlanet.Keys);
+                var set = new HashSet<int>(RecyclersByPlanet.Keys);
+                foreach (int pid in RecyclerQueuesByPlanet.Keys) set.Add(pid);
+                return new List<int>(set);
             }
         }
 
@@ -304,6 +509,7 @@ namespace DSPQualitySystem
             lock (RecyclerSync)
             {
                 RecyclersByPlanet.Remove(planetId);
+                RecyclerQueuesByPlanet.Remove(planetId);
             }
         }
 
@@ -312,6 +518,7 @@ namespace DSPQualitySystem
             lock (RecyclerSync)
             {
                 RecyclersByPlanet.Clear();
+                RecyclerQueuesByPlanet.Clear();
             }
         }
 
@@ -320,57 +527,85 @@ namespace DSPQualitySystem
         {
             lock (RecyclerSync)
             {
-                planetCount = RecyclersByPlanet.Count;
+                var planets = new HashSet<int>(RecyclersByPlanet.Keys);
+                foreach (int pid in RecyclerQueuesByPlanet.Keys) planets.Add(pid);
+                planetCount = planets.Count;
                 entryCount = 0;
                 carriedPoints = 0;
+                var seen = new HashSet<long>();
                 foreach (KeyValuePair<int, Dictionary<int, RecyclerState>> planet in RecyclersByPlanet)
                 {
                     if (planet.Value == null)
                     {
                         continue;
                     }
-
                     foreach (KeyValuePair<int, RecyclerState> entry in planet.Value)
                     {
-                        entryCount++;
+                        long key = ((long)planet.Key << 32) | (uint)entry.Key;
+                        if (seen.Add(key)) entryCount++;
                         if (entry.Value.Points > 0)
                         {
                             carriedPoints += entry.Value.Points;
                         }
                     }
                 }
+                foreach (KeyValuePair<int, Dictionary<int, List<RecyclerOutputItem>>> planet in RecyclerQueuesByPlanet)
+                {
+                    if (planet.Value == null) continue;
+                    foreach (KeyValuePair<int, List<RecyclerOutputItem>> entry in planet.Value)
+                    {
+                        if (entry.Value == null || entry.Value.Count == 0) continue;
+                        long key = ((long)planet.Key << 32) | (uint)entry.Key;
+                        if (seen.Add(key)) entryCount++;
+                    }
+                }
             }
         }
 
         /// <summary>
-        /// Append the recycler node of one planet, or nothing when the planet has no state. The
-        /// caller has just written the previous node of the planet object, so the text starts with a
-        /// comma: <c>,"recyclers":[{"e":12,"p":3}]</c>. Only the carried points (<c>p</c>) exist in
-        /// design A; the obsolete <c>o</c> field of older saves is never written again.
+        /// Append the recycler node of one planet, or nothing when the planet has no state.
+        /// Format: <c>,"recyclers":[{"e":12,"p":3,"q":[{"i":1101,"c":2,"l":5}]}]</c>.
+        /// Fields "p" and "q" are each omitted when empty/zero; obsolete "o" is never written.
         /// </summary>
         public static int AppendRecyclersJson(StringBuilder sb, int planetId)
         {
             lock (RecyclerSync)
             {
+                if (sb == null)
+                {
+                    return 0;
+                }
                 Dictionary<int, RecyclerState> map;
-                if (sb == null || !RecyclersByPlanet.TryGetValue(planetId, out map) || map == null || map.Count == 0)
+                RecyclersByPlanet.TryGetValue(planetId, out map);
+                Dictionary<int, List<RecyclerOutputItem>> qmap;
+                RecyclerQueuesByPlanet.TryGetValue(planetId, out qmap);
+                if ((map == null || map.Count == 0) && (qmap == null || qmap.Count == 0))
                 {
                     return 0;
                 }
 
-                var ids = new List<int>(map.Keys);
+                var idSet = new HashSet<int>();
+                if (map != null)
+                {
+                    foreach (int id in map.Keys) idSet.Add(id);
+                }
+                if (qmap != null)
+                {
+                    foreach (int id in qmap.Keys) idSet.Add(id);
+                }
+                var ids = new List<int>(idSet);
                 ids.Sort();
+
                 int written = 0;
                 sb.Append(",\"recyclers\":[");
                 for (int i = 0; i < ids.Count; i++)
                 {
-                    RecyclerState state;
-                    if (!map.TryGetValue(ids[i], out state))
-                    {
-                        continue;
-                    }
-
-                    if (state.Points <= 0)
+                    int eid = ids[i];
+                    RecyclerState state = default(RecyclerState);
+                    bool hasPoints = map != null && map.TryGetValue(eid, out state) && state.Points > 0;
+                    List<RecyclerOutputItem> queue = null;
+                    bool hasQueue = qmap != null && qmap.TryGetValue(eid, out queue) && queue != null && queue.Count > 0;
+                    if (!hasPoints && !hasQueue)
                     {
                         continue;
                     }
@@ -380,15 +615,41 @@ namespace DSPQualitySystem
                         sb.Append(',');
                     }
 
-                    sb.Append("{\"e\":").Append(ids[i].ToString(CultureInfo.InvariantCulture))
-                        .Append(",\"p\":").Append(state.Points.ToString(CultureInfo.InvariantCulture)).Append('}');
+                    sb.Append("{\"e\":").Append(eid.ToString(CultureInfo.InvariantCulture));
+                    if (hasPoints)
+                    {
+                        sb.Append(",\"p\":").Append(state.Points.ToString(CultureInfo.InvariantCulture));
+                    }
+                    if (hasQueue)
+                    {
+                        sb.Append(",\"q\":[");
+                        int qWritten = 0;
+                        for (int j = 0; j < queue.Count; j++)
+                        {
+                            RecyclerOutputItem item = queue[j];
+                            if (item.ItemId <= 0 || item.Count <= 0)
+                            {
+                                continue;
+                            }
+                            if (qWritten > 0)
+                            {
+                                sb.Append(',');
+                            }
+                            sb.Append("{\"i\":").Append(item.ItemId.ToString(CultureInfo.InvariantCulture))
+                                .Append(",\"c\":").Append(item.Count.ToString(CultureInfo.InvariantCulture))
+                                .Append(",\"l\":").Append(item.Quality.ToString(CultureInfo.InvariantCulture))
+                                .Append('}');
+                            qWritten++;
+                        }
+                        sb.Append(']');
+                    }
+                    sb.Append('}');
                     written++;
                 }
 
                 sb.Append(']');
                 if (written == 0)
                 {
-                    // Nothing usable: undo the opening so the document stays valid.
                     int cut = sb.Length - ",\"recyclers\":[]".Length;
                     if (cut >= 0)
                     {
@@ -403,7 +664,7 @@ namespace DSPQualitySystem
         /// <summary>
         /// Restore the recycler node of one planet from an already parsed save document. Always
         /// clears the planet first so a loaded save never mixes with leftovers from the previous one.
-        /// The obsolete <c>o</c> (queued bottles) field of older saves is parsed and ignored.
+        /// Both legacy "p" points and disassembly "q" output queues are restored; obsolete "o" is ignored.
         /// </summary>
         public static int ApplyRecyclersJson(int planetId, Dictionary<string, object> planetNode)
         {
@@ -432,7 +693,8 @@ namespace DSPQualitySystem
                     return 0;
                 }
 
-                Dictionary<int, RecyclerState> map = GetOrCreateRecyclerMap(planetId);
+                Dictionary<int, RecyclerState> map = null;
+                Dictionary<int, List<RecyclerOutputItem>> qmap = null;
                 int applied = 0;
                 for (int i = 0; i < list.Count; i++)
                 {
@@ -443,17 +705,71 @@ namespace DSPQualitySystem
                     }
 
                     int entityId = ReadRecyclerInt(entry, "e");
-                    int points = ReadRecyclerInt(entry, "p");
-                    if (entityId <= 0 || points <= 0)
+                    if (entityId <= 0)
                     {
                         continue;
                     }
 
-                    map[entityId] = new RecyclerState { Points = points };
-                    applied++;
+                    bool any = false;
+                    int points = ReadRecyclerInt(entry, "p");
+                    if (points > 0)
+                    {
+                        if (map == null)
+                        {
+                            map = GetOrCreateRecyclerMap(planetId);
+                        }
+                        map[entityId] = new RecyclerState { Points = points };
+                        any = true;
+                    }
+
+                    object qObj;
+                    if (entry.TryGetValue("q", out qObj) && qObj is List<object> qList && qList.Count > 0)
+                    {
+                        List<RecyclerOutputItem> queue = null;
+                        for (int j = 0; j < qList.Count && (queue == null || queue.Count < QualityRecyclerMath.MaxPendingOutputs); j++)
+                        {
+                            var qEntry = qList[j] as Dictionary<string, object>;
+                            if (qEntry == null)
+                            {
+                                continue;
+                            }
+                            int itemId = ReadRecyclerInt(qEntry, "i");
+                            int count = ReadRecyclerInt(qEntry, "c");
+                            int level = ReadRecyclerInt(qEntry, "l");
+                            if (itemId <= 0 || count <= 0)
+                            {
+                                continue;
+                            }
+                            if (queue == null)
+                            {
+                                queue = new List<RecyclerOutputItem>();
+                            }
+                            queue.Add(new RecyclerOutputItem
+                            {
+                                ItemId = itemId,
+                                Count = count,
+                                Quality = (byte)QualityMath.ClampLevel(level, QualityMath.IncPerItemMax)
+                            });
+                        }
+                        if (queue != null && queue.Count > 0)
+                        {
+                            if (qmap == null)
+                            {
+                                qmap = new Dictionary<int, List<RecyclerOutputItem>>();
+                                RecyclerQueuesByPlanet[planetId] = qmap;
+                            }
+                            qmap[entityId] = queue;
+                            any = true;
+                        }
+                    }
+
+                    if (any)
+                    {
+                        applied++;
+                    }
                 }
 
-                if (map.Count == 0)
+                if (map != null && map.Count == 0)
                 {
                     RecyclersByPlanet.Remove(planetId);
                 }

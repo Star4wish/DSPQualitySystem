@@ -854,15 +854,7 @@ namespace DSPQualitySystem.Patches
                         return true;
 
                     case EFactoryIOTargetType.Lab:
-                        _skipped++;
-                        _skippedBySource[SrcLab]++;
-                        {
-                            if (_skippedBySource[SrcLab] <= 3)
-                            {
-                                Diag("source lab skipped (lab products carry no quality points), min=" + min);
-                            }
-                        }
-                        return true;
+                        return FilterLab(__instance, id, min, out stack, out inc, ref __result);
 
                     case EFactoryIOTargetType.PowerGen:
                         _skipped++;
@@ -1246,6 +1238,58 @@ namespace DSPQualitySystem.Patches
                 + " pool=" + poolInc + "/" + poolCount + " pt=" + perItem + " -> allow (P0_PickFrom takes it)");
 
             // Let P0_PickFrom run: it consumes one pooled point and returns the item with that inc.
+            return true;
+        }
+
+        private static bool FilterLab(PlanetFactory factory, int labId, int min,
+            out byte stack, out byte inc, ref int result)
+        {
+            stack = 1;
+            inc = 0;
+
+            FactorySystem system = factory.factorySystem;
+            if (system == null || system.labPool == null
+                || labId <= 0 || labId >= system.labPool.Length)
+            {
+                return true;
+            }
+
+            LabComponent lab = system.labPool[labId];
+            if (lab.id <= 0 || lab.produced == null)
+            {
+                return true;
+            }
+
+            bool hasProduct = false;
+            for (int i = 0; i < lab.produced.Length; i++)
+            {
+                if (lab.produced[i] > 0)
+                {
+                    hasProduct = true;
+                    break;
+                }
+            }
+            if (!hasProduct)
+            {
+                return true;
+            }
+
+            int entityId = lab.entityId;
+            int planetId = factory.planetId;
+            int poolInc;
+            int poolCount;
+            QualityData.GetPoolSnapshot(planetId, entityId, out poolInc, out poolCount);
+            int perItem = QualityMath.TakeOne(poolInc, poolCount, Cargo.kIncLevelMax, out int _, out int _);
+            if (perItem < min)
+            {
+                _blocked++;
+                _blockedBySource[SrcLab]++;
+                result = 0;
+                return false;
+            }
+
+            _pickedBySource[SrcLab]++;
+            _picked++;
             return true;
         }
 

@@ -30,7 +30,7 @@ namespace DSPQualitySystem
     public class Plugin : BaseUnityPlugin
     {
         public const string GUID = "dsp.qualitysystem";
-        public const string VERSION = "0.23.0";
+        public const string VERSION = "0.24.0";
 
         internal static ManualLogSource Log;
         internal static ModContext Mod;
@@ -61,7 +61,7 @@ namespace DSPQualitySystem
 
                 // v0.9.0 rule announcement: one grep-able line so a live log proves which
                 // upgrade rules this build runs (multi-roll miner + high-point extra upgrade).
-                Log.LogInfo("[QSystem] rule: miner rolls = floor(points/2) (multi-point ore, cap = half);"
+                Log.LogInfo("[QSystem] rule: miner rolls = floor(points/2) + (lv>=8?1:0) + (lv>=10?1:0), cap=7;"
                     + " extra upgrade above=" + QualityConfig.ExtraUpgradeAboveClamped
                     + " guaranteed +2 at=" + QualityConfig.DoubleUpgradeAtClamped);
                 // v0.15.0: the table rewrite is unconditional now (the old `enabled` key became an
@@ -80,21 +80,16 @@ namespace DSPQualitySystem
                 // of <save>.dspcore; Import restores it in CoreLoadOrder.Postload; IntoOtherSave
                 // clears in-memory/runtime quality state on a new game, a foreign save or a
                 // missing/corrupt block.
-                Mod.Save.Register(
-                    load: reader =>
-                    {
-                        if (reader == null)
-                        {
-                            QualitySave.IntoOtherSave();
-                        }
-                        else
-                        {
-                            QualitySave.ImportSidecar(reader);
-                        }
-                    },
-                    save: QualitySave.ExportSidecar);
+                // [临时兼容项目 — 待回滚] DSPCore 开发者尚未将最新 0.3.0 (ModContext.Save.Register)
+                // 上传至 R2；此处临时走 DspCoreCompat 双 ABI 兼容 R2 版 ModExtensions.Save。
+                // 待 R2 DSPCore 更新后应删除 DspCoreCompat.cs 并恢复直接调用 Mod.Save.Register(...)。
+                DspCoreCompat.RegisterSave(
+                    Mod,
+                    QualitySave.ImportSidecar,
+                    QualitySave.ExportSidecar,
+                    QualitySave.IntoOtherSave);
                 Log.LogInfo("[QSystem][save] DSPCore sidecar save handler registered (GUID=" + Mod.Guid
-                    + ", order=Postload)");
+                    + ", abi=" + DspCoreCompat.SaveAbiName + ", order=Postload)");
             }
             catch (Exception e)
             {

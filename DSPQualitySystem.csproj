@@ -19,9 +19,9 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>DSPQualitySystem</AssemblyName>
     <RootNamespace>DSPQualitySystem</RootNamespace>
-    <Version>0.23.0</Version>
-    <AssemblyVersion>0.23.0.0</AssemblyVersion>
-    <FileVersion>0.23.0.0</FileVersion>
+    <Version>0.24.0</Version>
+    <AssemblyVersion>0.24.0.0</AssemblyVersion>
+    <FileVersion>0.24.0.0</FileVersion>
     <Description>DSP Quality System - DSPCore 0.3.0 native quality-point economy (linear inc tables, product inc pool, build quality, quality filters)</Description>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <DebugType>none</DebugType>

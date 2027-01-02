@@ -18,6 +18,12 @@ namespace DSPQualitySystem.Patches
             "Shoot_Gauss", "Shoot_Laser", "Shoot_Cannon", "Shoot_Plasma", "Shoot_Missile", "Shoot_LocalPlasma"
         };
 
+        private struct TurretShootState
+        {
+            public bool saved;
+            public CombatUpgradeData orig;
+        }
+
         private static bool _armed;
         private static string _reason;
         private static int _patched;
@@ -40,9 +46,11 @@ namespace DSPQualitySystem.Patches
                 }
                 MethodInfo prefix = typeof(P5_TurretFireRate).GetMethod("Prefix",
                     BindingFlags.NonPublic | BindingFlags.Static);
-                if (prefix == null)
+                MethodInfo finalizer = typeof(P5_TurretFireRate).GetMethod("Finalizer",
+                    BindingFlags.NonPublic | BindingFlags.Static);
+                if (prefix == null || finalizer == null)
                 {
-                    Disable("prefix method missing");
+                    Disable("prefix/finalizer method missing");
                     return;
                 }
                 var simple = new[]
@@ -68,7 +76,9 @@ namespace DSPQualitySystem.Patches
                     }
                     try
                     {
-                        harmony.Patch(target, prefix: new HarmonyMethod(prefix));
+                        harmony.Patch(target,
+                            prefix: new HarmonyMethod(prefix),
+                            finalizer: new HarmonyMethod(finalizer));
                         _patched++;
                     }
                     catch (Exception e)
@@ -100,8 +110,10 @@ namespace DSPQualitySystem.Patches
             P5Common.Info("[QSystem][turret] NOT ARMED (vanilla fire rate): " + reason);
         }
 
-        private static void Prefix(ref TurretComponent __instance, PlanetFactory factory, ref float power)
+        private static void Prefix(ref TurretComponent __instance, PlanetFactory factory, ref float power,
+            ref CombatUpgradeData combatUpgradeData, out TurretShootState __state)
         {
+            __state = default(TurretShootState);
             if (!_armed || power < 0.1f)
             {
                 return;
@@ -120,13 +132,30 @@ namespace DSPQualitySystem.Patches
                     return;
                 }
                 power *= factor;
-                P5Common.Debug(ref _logged, "[QSystem][turret] fire rate bonus active (planet=" + planetId
-                    + " entity=" + __instance.entityId + " factor=" + factor.ToString("F2") + ")");
+                // Temporarily boost damage scales; Finalizer restores the caller's shared struct.
+                __state.saved = true;
+                __state.orig = combatUpgradeData;
+                float dmg = QualityMath.HalfCurveFactor(factor);
+                combatUpgradeData.kineticDamageScale *= dmg;
+                combatUpgradeData.energyDamageScale *= dmg;
+                combatUpgradeData.blastDamageScale *= dmg;
+                combatUpgradeData.magneticDamageScale *= dmg;
+                P5Common.Debug(ref _logged, "[QSystem][turret] fire rate+damage bonus active (planet=" + planetId
+                    + " entity=" + __instance.entityId + " rof=" + factor.ToString("F2")
+                    + " dmg=" + dmg.ToString("F2") + ")");
                 P5Common.Effective(ref _hits, "turret", " (methods=" + _patched + ")");
             }
             catch (Exception e)
             {
                 P5Common.WarnOnce("turret.prefix", e.ToString());
+            }
+        }
+
+        private static void Finalizer(ref CombatUpgradeData combatUpgradeData, TurretShootState __state)
+        {
+            if (__state.saved)
+            {
+                combatUpgradeData = __state.orig;
             }
         }
 

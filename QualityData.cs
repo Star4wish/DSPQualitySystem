@@ -112,6 +112,7 @@ namespace DSPQualitySystem
             ClearFiltersForPlanet(planetId);
             // v0.22.0 (Q-C8): drop the recycler ledger of this planet too.
             ClearRecyclerPlanet(planetId);
+            ClearSprayerTankPlanet(planetId);
             InvalidateCache();
         }
 
@@ -122,6 +123,7 @@ namespace DSPQualitySystem
             ClearAllFilters();
             // v0.22.0 (Q-C8): recycler accounts are per-world state and must not survive a new game.
             ClearAllRecyclers();
+            ClearAllSprayerTanks();
             InvalidateCache();
         }
 
@@ -703,6 +705,7 @@ namespace DSPQualitySystem
             ClearFilterEntity(planetId, entityId);
             // v0.22.0 (Q-C8): drop the recycler account when a pool id is freed/reused.
             ClearRecyclerState(planetId, entityId);
+            ClearSprayerTank(planetId, entityId);
             if (entityId < quality.poolCount.Length)
             {
                 quality.poolInc[entityId] = 0;

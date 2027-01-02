@@ -187,10 +187,10 @@ namespace DSPQualitySystem
             return level < 0 ? 0 : level;
         }
 
-        /// <summary>R-3 (v0.9.0 multi-roll, user spec 2026-10-25): number of independent quality rolls one
-        /// mined item gets. floor(buildingInc / 2): 2 points -> 1 roll, 4 -> 2, 10 -> 5; 0/1 points
-        /// give no roll at all. Each successful roll adds one point, so the item cap equals the
-        /// roll count ("max ore level never above half the miner points, rounded down").
+        /// <summary>R-3 (v0.9.0 multi-roll, rebalanced): number of independent quality rolls one
+        /// mined item gets. floor(buildingInc / 2) plus +1 at level 8 and +1 at level 10 (capped at 7):
+        /// 0..1 -> 0, 2..3 -> 1, 4..5 -> 2, 6..7 -> 3, 8..9 -> 5, 10 -> 7. Each successful roll adds
+        /// one point, so the item cap equals the roll count.
         /// </summary>
         public static int MinerRollsOf(int buildingInc)
         {
@@ -198,7 +198,16 @@ namespace DSPQualitySystem
             {
                 return 0;
             }
-            return buildingInc / 2;
+            int rolls = buildingInc / 2;
+            if (buildingInc >= 8)
+            {
+                rolls++;
+            }
+            if (buildingInc >= 10)
+            {
+                rolls++;
+            }
+            return rolls > 7 ? 7 : rolls;
         }
 
         /// <summary>R-3: upper bound of points one mined item can carry (== MinerRollsOf).</summary>

@@ -206,6 +206,9 @@ namespace DSPQualitySystem.Save
             Patches.InstantBuildCapture.ResetState();
             Patches.P8_OrbitalRingCompat.ResetState();
             Patches.P7_Recycler.ResetState();
+            Patches.P6_SprayerCatalyst.ResetState();
+            Patches.P9_ClassBonuses.ResetState();
+            Patches.P0_LabAssemble.ResetState();
             Patches.P5_QualityFilterPicker.ResetState();
             QualityRules.ResetRuntimeState();
             QualityEnv.ResetRuntimeState();
@@ -460,6 +463,7 @@ namespace DSPQualitySystem.Save
                 // works as a recycler. Writes nothing when the planet has no recycler state, so the
                 // document shape stays identical for saves that never used the feature.
                 QualityData.AppendRecyclersJson(sb, planetId);
+                QualityData.AppendSprayerTanksJson(sb, planetId);
                 sb.Append('}');
             }
 
@@ -511,6 +515,11 @@ namespace DSPQualitySystem.Save
             for (int i = 0; i < withRecyclers.Count; i++)
             {
                 ids.Add(withRecyclers[i]);
+            }
+            List<int> withSprayerTanks = QualityData.PlanetIdsWithSprayerTanks();
+            for (int i = 0; i < withSprayerTanks.Count; i++)
+            {
+                ids.Add(withSprayerTanks[i]);
             }
             return new List<int>(ids);
         }
@@ -738,6 +747,7 @@ namespace DSPQualitySystem.Save
                 // still waiting for a free belt slot. Unknown/absent node = nothing to do, and any
                 // value above the threshold is folded into bottles by the reader itself.
                 applied += QualityData.ApplyRecyclersJson(planetId, planet);
+                applied += QualityData.ApplySprayerTanksJson(planetId, planet);
 
                 // v0.13.0 / v0.15.x trailers carried a boolean "quality first" splitter flag. That
                 // semantics was replaced in v0.16.1 by per-port rules, so the node is intentionally

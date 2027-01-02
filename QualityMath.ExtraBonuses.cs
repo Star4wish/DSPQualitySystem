@@ -139,5 +139,107 @@ namespace DSPQualitySystem
             int after = sprayedInc + stack;
             return after > maxTotal ? maxTotal : after;
         }
+
+        /// <summary>
+        /// Effective spray ability when a proliferator bottle itself carries quality points:
+        /// Mk.I (1141 / base 1): 1..4, Mk.II (1142 / base 2): 2..6, Mk.III (1143 / base 4): 4..9.
+        /// Result is clamped to [0, maxLevel].
+        /// </summary>
+        public static int EffectiveSprayAbility(int incItemId, int baseAbility, int catalystQuality, int maxLevel)
+        {
+            if (baseAbility <= 0)
+            {
+                return 0;
+            }
+            int q = ClampLevel(catalystQuality, IncPerItemMax);
+            if (q <= 0)
+            {
+                return ClampLevel(baseAbility, maxLevel);
+            }
+            int bonus;
+            if (incItemId == 1141 || baseAbility == 1)
+            {
+                bonus = (q * 3) / 10;
+            }
+            else if (incItemId == 1142 || baseAbility == 2)
+            {
+                bonus = (q * 4) / 10;
+            }
+            else
+            {
+                bonus = (q * 5) / 10;
+            }
+            return ClampLevel(baseAbility + bonus, maxLevel);
+        }
+
+        /// <summary>Half-up average quality (0..10) stored in a sprayer's catalyst tank.</summary>
+        public static int CatalystTankAvgQuality(long qualitySum, int uses)
+        {
+            if (uses <= 0 || qualitySum <= 0)
+            {
+                return 0;
+            }
+            long avg = (qualitySum + (uses >> 1)) / uses;
+            if (avg < 0)
+            {
+                return 0;
+            }
+            return avg > IncPerItemMax ? IncPerItemMax : (int)avg;
+        }
+
+        /// <summary>Half-strength multiplier: 1 + (factor - 1) * 0.5 (10 pts = 1.50x).</summary>
+        public static float HalfCurveFactor(float factor)
+        {
+            if (factor <= 1f || float.IsNaN(factor) || float.IsInfinity(factor))
+            {
+                return 1f;
+            }
+            return 1f + (factor - 1f) * 0.5f;
+        }
+
+        /// <summary>Vein depletion rate reduced by the building's quality factor (10 pts = 50% consumption).</summary>
+        public static float VeinMiningRateFrom(float miningRate, float factor)
+        {
+            if (miningRate <= 0f || factor <= 1f || float.IsNaN(factor))
+            {
+                return miningRate;
+            }
+            return miningRate / factor;
+        }
+
+        /// <summary>Fuel energy deduction reduced by thermal efficiency factor (10 pts = 2.00x efficiency).</summary>
+        public static long FuelEnergyDeduction(long energy, float factor)
+        {
+            if (energy <= 0L)
+            {
+                return 0L;
+            }
+            if (factor <= 1f || float.IsNaN(factor))
+            {
+                return energy;
+            }
+            long reduced = (long)(energy / (double)factor);
+            return reduced < 1L ? 1L : reduced;
+        }
+
+        /// <summary>Probability (%) that a ray receiver skips consuming 1 catalystPoint tick (10 pts = 50%).</summary>
+        public static float GammaLensSaveChance(float factor)
+        {
+            if (factor <= 1f || float.IsNaN(factor))
+            {
+                return 0f;
+            }
+            return ClampPercent((float)((1.0 - 1.0 / factor) * 100.0));
+        }
+
+        /// <summary>Half-up average quality across ALL active planetary shield generators (0-point included).</summary>
+        public static int ShieldAverageQuality(int qualitySum, int totalGenerators)
+        {
+            if (totalGenerators <= 0 || qualitySum <= 0)
+            {
+                return 0;
+            }
+            return ClampLevel((qualitySum + (totalGenerators >> 1)) / totalGenerators, IncPerItemMax);
+        }
     }
 }
